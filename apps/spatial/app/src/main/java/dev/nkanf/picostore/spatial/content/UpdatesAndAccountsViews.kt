@@ -149,7 +149,7 @@ fun UpdatesView(controller: SpatialStoreController) {
                         text = "有新版本可更新（${controller.availableUpdates.size}）",
                         style = PicoTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PicoTheme.colorScheme.alert,
+                        color = PicoTheme.colorScheme.labelPrimary,
                     )
                 }
                 items(controller.availableUpdates, key = { it.installed.packageName }) { candidate ->
@@ -281,7 +281,8 @@ private fun ClientSelfUpdateCard(controller: SpatialStoreController) {
                         else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
                     },
                     style = PicoTheme.typography.bodySmall,
-                    color = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.labelSecondary,
+                    color = if (hasUpdate) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary,
+                    fontWeight = if (hasUpdate) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,6 +290,10 @@ private fun ClientSelfUpdateCard(controller: SpatialStoreController) {
                     onClick = { controller.checkAppSelfUpdate(silent = false) },
                     enabled = !controller.selfUpdateChecking,
                     size = ButtonDefaults.Small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PicoTheme.colorScheme.fillSecondary,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
                 ) {
                     Text(if (controller.selfUpdateChecking) "检测中..." else "检查客户端更新")
                 }
@@ -345,7 +350,7 @@ private fun SummaryStatCard(title: String, value: String, highlight: Boolean, mo
         Text(
             text = value,
             style = PicoTheme.typography.headlineMedium,
-            color = if (highlight) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.labelPrimary,
+            color = PicoTheme.colorScheme.labelPrimary,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -453,7 +458,7 @@ fun FavoritesView(controller: SpatialStoreController) {
                 ) {
                     Text("暂无收藏应用", style = PicoTheme.typography.titleLarge)
                     Text(
-                        text = "在国区或全球区商店点击任意应用卡片上的「收藏」即可保存。",
+                        text = "在国区或全球区商店点击任意应用卡片右上角的星标即可收藏。",
                         style = PicoTheme.typography.bodyMedium,
                         color = PicoTheme.colorScheme.labelSecondary,
                     )
@@ -577,11 +582,11 @@ fun CnAccountCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(PicoTheme.colorScheme.error)
+                        .background(PicoTheme.colorScheme.fillSecondary)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(riskHint, style = PicoTheme.typography.bodySmall, color = PicoTheme.colorScheme.labelPrimary)
+                    Text(riskHint, style = PicoTheme.typography.bodySmall, color = PicoTheme.colorScheme.error)
                     Button(
                         onClick = { controller.launchWebSsoLogin(StoreRegion.CN) },
                         modifier = Modifier.fillMaxWidth(),
@@ -658,7 +663,7 @@ fun CnAccountCard(
                 enabled = !controller.authBusy,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PicoTheme.colorScheme.interaction,
+                    containerColor = PicoTheme.colorScheme.fillSecondary,
                     contentColor = PicoTheme.colorScheme.labelPrimary,
                 ),
             ) {
@@ -779,8 +784,8 @@ private fun AccountStatusChip(signedIn: Boolean) {
         label = { Text(if (signedIn) "已登录在线" else "未登录") },
         onClick = null,
         colors = ChipsDefaults.chipColors(
-            backgroundColor = if (signedIn) PicoTheme.colorScheme.passable else PicoTheme.colorScheme.fillSecondary,
-            contentColor = PicoTheme.colorScheme.labelPrimary,
+            backgroundColor = if (signedIn) PicoTheme.colorScheme.fillPrimary else PicoTheme.colorScheme.fillSecondary,
+            contentColor = if (signedIn) PicoTheme.colorScheme.labelPrimaryLight else PicoTheme.colorScheme.labelSecondary,
         ),
     )
 }
@@ -812,8 +817,8 @@ private fun SignedInAccountDetails(
                 onClick = onLogout,
                 enabled = !busy,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PicoTheme.colorScheme.error,
-                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                    containerColor = PicoTheme.colorScheme.fillSecondary,
+                    contentColor = PicoTheme.colorScheme.error,
                 ),
             ) {
                 Text("退出${account.region.shortLabel}")
@@ -828,6 +833,7 @@ fun QuickLoginDialog(region: StoreRegion, controller: SpatialStoreController) {
         Column(
             modifier = Modifier
                 .width(560.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

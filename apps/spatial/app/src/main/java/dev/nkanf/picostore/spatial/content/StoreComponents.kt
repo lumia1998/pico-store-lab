@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -37,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Chip
-import com.pico.spatial.ui.design.ChipsDefaults
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.LinearProgressDefaults
 import com.pico.spatial.ui.design.LinearProgressIndicator
@@ -119,14 +117,6 @@ fun RegionTagChip(region: StoreRegion) {
     Chip(
         label = { Text(region.shortLabel) },
         onClick = null,
-        colors = ChipsDefaults.chipColors(
-            backgroundColor = if (region == StoreRegion.CN) {
-                PicoTheme.colorScheme.interaction
-            } else {
-                PicoTheme.colorScheme.fillSecondary
-            },
-            contentColor = PicoTheme.colorScheme.labelPrimary,
-        ),
     )
 }
 
@@ -194,7 +184,7 @@ fun AppGridCard(
                     Text(
                         text = formatPriceDisplay(app.price, app.currency),
                         style = PicoTheme.typography.labelMedium,
-                        color = if (app.isFree) PicoTheme.colorScheme.interaction else PicoTheme.colorScheme.labelPrimary,
+                        color = PicoTheme.colorScheme.labelPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
                     if (app.score != null) {
@@ -223,7 +213,7 @@ fun AppGridCard(
                         if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
                     ),
                     contentDescription = if (isFavorite) "取消收藏" else "收藏应用",
-                    tint = if (isFavorite) Color(0xFFF59E0B) else PicoTheme.colorScheme.labelSecondary,
+                    tint = if (isFavorite) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelTertiary,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -252,18 +242,10 @@ fun AppGridCard(
                     hasUpdate -> Chip(
                         label = { Text("有更新") },
                         onClick = null,
-                        colors = ChipsDefaults.chipColors(
-                            backgroundColor = PicoTheme.colorScheme.alert,
-                            contentColor = PicoTheme.colorScheme.labelPrimary,
-                        ),
                     )
                     installed != null -> Chip(
                         label = { Text("已安装") },
                         onClick = null,
-                        colors = ChipsDefaults.chipColors(
-                            backgroundColor = PicoTheme.colorScheme.passable,
-                            contentColor = PicoTheme.colorScheme.labelPrimary,
-                        ),
                     )
                     else -> Text(
                         text = if (app.appVersion.isNotBlank()) "v${app.appVersion}" else app.region.shortLabel,
@@ -278,7 +260,7 @@ fun AppGridCard(
                 enabled = !isDownloading,
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.fillSecondary,
+                    containerColor = PicoTheme.colorScheme.fillSecondary,
                     contentColor = PicoTheme.colorScheme.labelPrimary,
                 ),
             ) {
@@ -362,9 +344,7 @@ fun StatusNotificationBar(banner: StatusBanner, onDismiss: () -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (banner.isError) PicoTheme.colorScheme.error else PicoTheme.colorScheme.fillSecondary,
-            )
+            .background(PicoTheme.colorScheme.fillSecondary)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -372,7 +352,7 @@ fun StatusNotificationBar(banner: StatusBanner, onDismiss: () -> Unit) {
         Text(
             text = banner.message,
             style = PicoTheme.typography.bodyMedium,
-            color = PicoTheme.colorScheme.labelPrimary,
+            color = if (banner.isError) PicoTheme.colorScheme.error else PicoTheme.colorScheme.labelPrimary,
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(12.dp))

@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.3",
-  "versionName": "0.1.3",
-  "versionCode": 4,
-  "publishedAt": "2026-12-14T17:56:00+08:00",
-  "notes": "1. 应用卡片交互优化：右下角按钮改为一键「下载」（有新版显示「更新」），右上角改为五角星图标收藏快捷键；2. 修复部分应用封面显示为文字占位符的问题：卡片优先加载方形封面图、图片解码支持 inSampleSize 降采样（省 75 倍内存）、并发 6 线程 + 失败重试 + 主线程回调 + 双图回退；3. 修复本机扫描更新无法识别外区被地区屏蔽应用（如 Reality 系列、疯狂过山车 VR）的问题。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.3",
+  "tag": "vr-v0.1.4",
+  "versionName": "0.1.4",
+  "versionCode": 5,
+  "publishedAt": "2026-12-14T19:22:00+08:00",
+  "notes": "1. PSP 空间版全面回归纯正原生 SpatialUI 素雅灰阶风格：去除多余亮蓝/亮绿/亮橙/大红实底与亮黄星标，卡片无底框炭黑星标收藏 + 中性灰下载按钮，双区账号页左右对称，快捷登录弹窗新增滚动保护；2. P4 Series 版升级极简中性炭灰配色，并通过 LocalDensity 按 OS 6 画幅 1:1 等比缩放，商店主页呈现整齐 3 列卡片网格（同屏 6~9 卡）、双区账号页完整并排显示中国区与全球区，彻底解决小窗口截断问题。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.4",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.3.apk",
-      "size": 36299456,
-      "sha256": "148a1c11c2c9686e8e556729eea1b4f16d5fda393ee1e9aabab42438273fc1ed",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.3/pico-store-psp-os6-v0.1.3.apk"
+      "fileName": "pico-store-psp-os6-v0.1.4.apk",
+      "size": 34978401,
+      "sha256": "444fd544fb7f0e91a474a1539ddcd127cb7d202f8a38779585d2cca8085f2dc4",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.4/pico-store-psp-os6-v0.1.4.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.3.apk",
-      "size": 24277894,
-      "sha256": "c0c1a2160011b23457bcd73d03081771641009206b741a117c0e19ff3b2ff98e",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.3/pico-store-p4-series-os5-v0.1.3.apk"
+      "fileName": "pico-store-p4-series-os5-v0.1.4.apk",
+      "size": 23297795,
+      "sha256": "0e5a2a56bd7aea6a0ed3c7a78247b552b04326e5385546921450e9ab0a788b07",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.4/pico-store-p4-series-os5-v0.1.4.apk"
     }
   }
 }

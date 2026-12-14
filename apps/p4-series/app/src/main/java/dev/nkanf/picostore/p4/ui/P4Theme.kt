@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -26,7 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import dev.nkanf.picostore.p4.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,28 +61,28 @@ import dev.nkanf.picostore.p4.state.DownloadTaskState
 import dev.nkanf.picostore.p4.state.StatusBanner
 import java.util.Locale
 
-// Lightweight, zero-blur high-contrast Midnight VR palette optimized for PICO 4 / 4 Pro / 4 Ultra.
+// Minimalist, zero-blur neutral charcoal monochrome palette optimized for PICO 4 / 4 Pro / 4 Ultra.
 object P4Palette {
-    val BgRoot = Color(0xFF0E1218)
-    val BgSidebar = Color(0xFF141A23)
-    val BgCard = Color(0xFF1B2330)
-    val BgCardRaised = Color(0xFF232E3F)
-    val BorderSubtle = Color(0xFF2B384C)
-    val AccentBlue = Color(0xFF3B82F6)
-    val AccentBlueSoft = Color(0xFF1E3A5F)
-    val AccentGreen = Color(0xFF10B981)
-    val AccentAmber = Color(0xFFF59E0B)
-    val AccentRed = Color(0xFFEF4444)
-    val TextPrimary = Color(0xFFF3F6FB)
-    val TextSecondary = Color(0xFF9FB0C7)
-    val TextMuted = Color(0xFF6E8099)
+    val BgRoot = Color(0xFF101113)
+    val BgSidebar = Color(0xFF15171A)
+    val BgCard = Color(0xFF1C1E22)
+    val BgCardRaised = Color(0xFF26292F)
+    val BgSelected = Color(0xFF2F333B)
+    val BorderSubtle = Color(0xFF2B2E35)
+    val PrimarySurface = Color(0xFFE6E8EC)
+    val PrimaryContent = Color(0xFF141619)
+    val StatusOnline = Color(0xFF4F9D75)
+    val StatusError = Color(0xFFD46A6A)
+    val TextPrimary = Color(0xFFF0F2F5)
+    val TextSecondary = Color(0xFFA0A5AE)
+    val TextMuted = Color(0xFF6F7580)
 }
 
 private val P4DarkScheme = darkColorScheme(
-    primary = P4Palette.AccentBlue,
-    onPrimary = Color.White,
-    secondary = P4Palette.AccentGreen,
-    onSecondary = Color(0xFF052016),
+    primary = P4Palette.PrimarySurface,
+    onPrimary = P4Palette.PrimaryContent,
+    secondary = P4Palette.BgCardRaised,
+    onSecondary = P4Palette.TextPrimary,
     background = P4Palette.BgRoot,
     onBackground = P4Palette.TextPrimary,
     surface = P4Palette.BgCard,
@@ -83,8 +90,8 @@ private val P4DarkScheme = darkColorScheme(
     surfaceVariant = P4Palette.BgCardRaised,
     onSurfaceVariant = P4Palette.TextSecondary,
     outline = P4Palette.BorderSubtle,
-    error = P4Palette.AccentRed,
-    onError = Color.White,
+    error = P4Palette.StatusError,
+    onError = P4Palette.TextPrimary,
 )
 
 @Composable
@@ -157,9 +164,9 @@ fun P4Badge(text: String, background: Color, contentColor: Color = Color.White) 
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(background)
-            .padding(horizontal = 9.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(text = text, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text = text, color = contentColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -167,8 +174,60 @@ fun P4Badge(text: String, background: Color, contentColor: Color = Color.White) 
 fun P4RegionBadge(region: StoreRegion) {
     P4Badge(
         text = region.shortLabel,
-        background = if (region == StoreRegion.CN) P4Palette.AccentBlue else Color(0xFF4F46E5),
+        background = P4Palette.BgCardRaised,
+        contentColor = P4Palette.TextSecondary,
     )
+}
+
+@Composable
+fun P4CompactInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(shape)
+            .background(P4Palette.BgRoot)
+            .border(
+                width = 1.dp,
+                color = if (focused) P4Palette.TextSecondary else P4Palette.BorderSubtle,
+                shape = shape,
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = placeholder,
+                color = P4Palette.TextMuted,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = P4Palette.TextPrimary,
+                fontSize = 13.sp,
+            ),
+            cursorBrush = SolidColor(P4Palette.TextPrimary),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused },
+        )
+    }
 }
 
 @Composable
@@ -194,12 +253,12 @@ fun P4AppCard(
             .clickable(onClick = onOpen),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 P4RemoteImage(
@@ -207,14 +266,15 @@ fun P4AppCard(
                     fallbackUrl = app.coverUrl,
                     fallbackText = app.name,
                     imageLoader = imageLoader,
-                    modifier = Modifier.size(64.dp),
-                    cornerRadius = 14.dp,
+                    modifier = Modifier.size(58.dp),
+                    cornerRadius = 13.dp,
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = app.name,
                         color = P4Palette.TextPrimary,
-                        fontSize = 15.sp,
+                        fontSize = 14.5.sp,
+                        lineHeight = 19.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -223,14 +283,16 @@ fun P4AppCard(
                         text = app.publisher.ifBlank { app.genres.ifBlank { app.packageName } },
                         color = P4Palette.TextSecondary,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = formatPriceDisplay(app.price, app.currency),
-                            color = if (app.isFree) P4Palette.AccentGreen else P4Palette.TextPrimary,
-                            fontSize = 13.sp,
+                            color = P4Palette.TextPrimary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         if (app.score != null) {
@@ -238,35 +300,35 @@ fun P4AppCard(
                                 text = "· ★ ${String.format(Locale.US, "%.1f", app.score)}",
                                 color = P4Palette.TextSecondary,
                                 fontSize = 12.sp,
+                                lineHeight = 16.sp,
                             )
                         }
                     }
                 }
                 IconButton(
                     onClick = onToggleFavorite,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         painter = painterResource(
                             if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
                         ),
                         contentDescription = if (isFavorite) "取消收藏" else "收藏应用",
-                        tint = if (isFavorite) P4Palette.AccentAmber else P4Palette.TextMuted,
+                        tint = if (isFavorite) P4Palette.TextPrimary else P4Palette.TextMuted,
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
 
-            if (app.summary.isNotBlank()) {
-                Text(
-                    text = app.summary,
-                    color = P4Palette.TextSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = app.summary.ifBlank { " " },
+                color = P4Palette.TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.5.sp,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -276,12 +338,12 @@ fun P4AppCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showRegionBadge) P4RegionBadge(app.region)
                     when {
-                        hasUpdate -> P4Badge("有更新", P4Palette.AccentAmber, Color(0xFF1F1300))
-                        installed != null -> P4Badge("已安装", P4Palette.AccentGreen, Color(0xFF042015))
+                        hasUpdate -> P4Badge("有更新", P4Palette.BgSelected, P4Palette.TextPrimary)
+                        installed != null -> P4Badge("已安装", P4Palette.BgCardRaised, P4Palette.TextSecondary)
                         else -> Text(
                             text = if (app.appVersion.isNotBlank()) "v${app.appVersion}" else app.region.shortLabel,
                             color = P4Palette.TextMuted,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                         )
                     }
                 }
@@ -290,10 +352,11 @@ fun P4AppCard(
                     onClick = onDownload,
                     enabled = !isDownloading,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (hasUpdate) P4Palette.AccentAmber else P4Palette.BgCardRaised,
-                        contentColor = if (hasUpdate) Color(0xFF1F1300) else P4Palette.TextPrimary,
+                        containerColor = P4Palette.BgCardRaised,
+                        contentColor = P4Palette.TextPrimary,
                     ),
                 ) {
                     Text(
@@ -358,7 +421,7 @@ fun P4DownloadFooter(task: DownloadTaskState) {
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(4.dp)),
-                    color = P4Palette.AccentBlue,
+                    color = P4Palette.PrimarySurface,
                     trackColor = P4Palette.BgRoot,
                 )
             } else {
@@ -367,7 +430,7 @@ fun P4DownloadFooter(task: DownloadTaskState) {
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(4.dp)),
-                    color = P4Palette.AccentBlue,
+                    color = P4Palette.PrimarySurface,
                     trackColor = P4Palette.BgRoot,
                 )
             }
@@ -378,35 +441,41 @@ fun P4DownloadFooter(task: DownloadTaskState) {
 @Composable
 fun P4StatusBanner(banner: StatusBanner, onDismiss: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (banner.isError) Color(0xFF4A181F) else P4Palette.BgCardRaised,
-        border = BorderStroke(1.dp, if (banner.isError) P4Palette.AccentRed else P4Palette.BorderSubtle),
+        shape = RoundedCornerShape(10.dp),
+        color = P4Palette.BgCardRaised,
+        border = BorderStroke(
+            1.dp,
+            if (banner.isError) P4Palette.StatusError.copy(alpha = 0.45f) else P4Palette.BorderSubtle,
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = banner.message,
-                color = P4Palette.TextPrimary,
-                fontSize = 13.5.sp,
+                color = if (banner.isError) P4Palette.StatusError else P4Palette.TextPrimary,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Button(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.height(30.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = P4Palette.BgCard,
                     contentColor = P4Palette.TextPrimary,
                 ),
             ) {
-                Text("知道了", fontSize = 12.sp)
+                Text("知道了", fontSize = 11.5.sp)
             }
         }
     }

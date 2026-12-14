@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Chip
-import com.pico.spatial.ui.design.ChipsDefaults
 import com.pico.spatial.ui.design.CircularProgressIndicator
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.Icon
@@ -353,8 +352,8 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                     onClick = { controller.toggleFavorite(detail) },
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isFav) PicoTheme.colorScheme.interaction else PicoTheme.colorScheme.fillSecondary,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                        containerColor = if (isFav) PicoTheme.colorScheme.fillPrimary else PicoTheme.colorScheme.fillSecondary,
+                        contentColor = if (isFav) PicoTheme.colorScheme.labelPrimaryLight else PicoTheme.colorScheme.labelPrimary,
                     ),
                 ) {
                     Text(if (isFav) "已收藏" else "收藏")
@@ -456,7 +455,7 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                                 "本机已安装：v${installed.versionName} (${installed.versionCode})（已是最新）"
                             },
                             style = PicoTheme.typography.labelMedium,
-                            color = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.interaction,
+                            color = if (hasUpdate) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }

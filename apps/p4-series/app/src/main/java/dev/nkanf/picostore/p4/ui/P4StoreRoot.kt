@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -43,14 +44,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,11 +59,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -94,60 +97,75 @@ fun P4StoreRoot(controller: SpatialStoreController) {
                     .fillMaxSize()
                     .safeDrawingPadding(),
             ) {
-                val wide = maxWidth >= 680.dp
-                val dualColumnAccounts = maxWidth >= 960.dp
-                if (wide) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        P4Sidebar(controller = controller)
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(P4Palette.BorderSubtle),
-                        )
-                        P4MainContentPane(
-                            controller = controller,
-                            dualColumnAccounts = dualColumnAccounts,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
+                // Proportionally scale the whole UI to match the OS 6 Spatial layout canvas (~1100x640dp)
+                // when PICO OS opens this 2D app inside a compact 1920x1080 high-DPI window.
+                val baseDensity = LocalDensity.current
+                val uiScale = minOf(maxWidth.value / 1100f, maxHeight.value / 640f).coerceIn(0.64f, 1.0f)
+                val scaledDensity = remember(baseDensity, uiScale) {
+                    Density(
+                        density = baseDensity.density * uiScale,
+                        fontScale = baseDensity.fontScale,
+                    )
+                }
+
+                CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val wide = maxWidth >= 680.dp
+                        val dualColumnAccounts = maxWidth >= 900.dp
+                        if (wide) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                P4Sidebar(controller = controller)
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(P4Palette.BorderSubtle),
+                                )
+                                P4MainContentPane(
+                                    controller = controller,
+                                    dualColumnAccounts = dualColumnAccounts,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                            }
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                P4CompactTopBar(controller = controller)
+                                HorizontalDivider(color = P4Palette.BorderSubtle)
+                                P4MainContentPane(
+                                    controller = controller,
+                                    dualColumnAccounts = false,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        P4CompactTopBar(controller = controller)
-                        HorizontalDivider(color = P4Palette.BorderSubtle)
-                        P4MainContentPane(
-                            controller = controller,
-                            dualColumnAccounts = false,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+
+                    controller.loginDialogRegion?.let { region ->
+                        P4QuickLoginDialog(region = region, controller = controller, density = scaledDensity)
+                    }
+
+                    if (controller.showInstallPermissionDialog) {
+                        AlertDialog(
+                            onDismissRequest = { controller.dismissInstallPermissionDialog() },
+                            containerColor = P4Palette.BgCard,
+                            titleContentColor = P4Palette.TextPrimary,
+                            textContentColor = P4Palette.TextSecondary,
+                            title = { Text("需要允许安装未知应用权限", fontWeight = FontWeight.Bold) },
+                            text = { Text("要在头显上直接安装和更新下载的 APK，请先在系统设置中开启「允许来自此来源的应用」，开启后返回即可继续安装。") },
+                            confirmButton = {
+                                Button(onClick = { controller.openInstallPermissionSettings() }) {
+                                    Text("前往系统设置")
+                                }
+                            },
+                            dismissButton = {
+                                OutlinedButton(onClick = { controller.dismissInstallPermissionDialog() }) {
+                                    Text("取消")
+                                }
+                            },
                         )
                     }
                 }
             }
-        }
-
-        controller.loginDialogRegion?.let { region ->
-            P4QuickLoginDialog(region = region, controller = controller)
-        }
-
-        if (controller.showInstallPermissionDialog) {
-            AlertDialog(
-                onDismissRequest = { controller.dismissInstallPermissionDialog() },
-                containerColor = P4Palette.BgCard,
-                titleContentColor = P4Palette.TextPrimary,
-                textContentColor = P4Palette.TextSecondary,
-                title = { Text("需要允许安装未知应用权限", fontWeight = FontWeight.Bold) },
-                text = { Text("要在头显上直接安装和更新下载的 APK，请先在系统设置中开启「允许来自此来源的应用」，开启后返回即可继续安装。") },
-                confirmButton = {
-                    Button(onClick = { controller.openInstallPermissionSettings() }) {
-                        Text("前往系统设置")
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { controller.dismissInstallPermissionDialog() }) {
-                        Text("取消")
-                    }
-                },
-            )
         }
     }
 }
@@ -217,7 +235,7 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) P4Palette.AccentBlue else Color.Transparent)
+                            .background(if (selected) P4Palette.PrimarySurface else Color.Transparent)
                             .clickable {
                                 controller.switchRegion(region)
                                 if (controller.activeDestination != NavDestination.DISCOVER) {
@@ -226,7 +244,7 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text(region.shortLabel, color = if (selected) Color.White else P4Palette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(region.shortLabel, color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -245,11 +263,11 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) P4Palette.AccentBlueSoft else P4Palette.BgCard)
+                        .background(if (selected) P4Palette.BgSelected else P4Palette.BgCard)
                         .clickable { controller.navigateTo(dest) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(title, color = if (selected) Color.White else P4Palette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(title, color = if (selected) P4Palette.TextPrimary else P4Palette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -260,25 +278,31 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
 private fun P4Sidebar(controller: SpatialStoreController) {
     Column(
         modifier = Modifier
-            .width(214.dp)
+            .width(228.dp)
             .fillMaxHeight()
             .background(P4Palette.BgSidebar)
             .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = "PICO Store Lab",
                     color = P4Palette.TextPrimary,
-                    fontSize = 20.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
                 Text(
                     text = "${controller.activeDevice.displayName} · P4 轻量版",
                     color = P4Palette.TextSecondary,
                     fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -296,9 +320,9 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp)
+                            .height(38.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) P4Palette.AccentBlue else Color.Transparent)
+                            .background(if (selected) P4Palette.PrimarySurface else Color.Transparent)
                             .clickable {
                                 controller.switchRegion(region)
                                 if (controller.activeDestination != NavDestination.DISCOVER) {
@@ -309,7 +333,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                     ) {
                         Text(
                             text = region.shortLabel,
-                            color = if (selected) Color.White else P4Palette.TextSecondary,
+                            color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -317,7 +341,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 P4NavItem(
                     label = "商店发现",
                     iconRes = R.drawable.ic_nav_store,
@@ -341,7 +365,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                 )
 
                 Spacer(Modifier.height(6.dp))
-                Text("账号与会话", color = P4Palette.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+                Text("账号与会话", color = P4Palette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(start = 10.dp))
 
                 P4NavItem(
                     label = "双区账号管理",
@@ -360,14 +384,15 @@ private fun P4Sidebar(controller: SpatialStoreController) {
             border = BorderStroke(1.dp, P4Palette.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 8.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { controller.navigateTo(NavDestination.ACCOUNTS) },
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("双区在线状态", color = P4Palette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("双区在线状态", color = P4Palette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 P4AccountDot("国区 CN", controller.cnAccount?.displayLabel)
                 P4AccountDot("全球 Global", controller.globalAccount?.displayLabel)
             }
@@ -380,11 +405,11 @@ private fun P4NavItem(label: String, iconRes: Int, selected: Boolean, badge: Str
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) P4Palette.AccentBlueSoft else Color.Transparent)
+            .background(if (selected) P4Palette.BgSelected else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -392,13 +417,15 @@ private fun P4NavItem(label: String, iconRes: Int, selected: Boolean, badge: Str
             painter = painterResource(iconRes),
             contentDescription = null,
             tint = if (selected) P4Palette.TextPrimary else P4Palette.TextSecondary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
             color = if (selected) P4Palette.TextPrimary else P4Palette.TextSecondary,
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (badge != null) {
@@ -413,19 +440,19 @@ private fun P4AccountDot(regionLabel: String, accountLabel: String?) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
-                .background(if (online) P4Palette.AccentGreen else P4Palette.TextMuted),
+                .background(if (online) P4Palette.StatusOnline else P4Palette.TextMuted),
         )
-        Text(regionLabel, color = P4Palette.TextSecondary, fontSize = 12.sp)
+        Text(regionLabel, color = P4Palette.TextSecondary, fontSize = 11.5.sp)
         Text(
             text = accountLabel ?: "未登录",
             color = if (online) P4Palette.TextPrimary else P4Palette.TextMuted,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -442,80 +469,66 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Header + Search (clean 2-line layout so compact 760dp windows never wrap titles)
-        Column(
+        // Single-row OS 6-style Header + Search
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = controller.activeRegion.labelZh,
-                        color = P4Palette.TextPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = if (controller.submittedSearch.isNotBlank()) {
-                            "搜索「${controller.submittedSearch}」 · ${visibleApps.size} 项结果"
-                        } else {
-                            "${controller.activeDevice.displayName} (${controller.activeDevice.code}) · ${visibleApps.size} 款应用"
-                        },
-                        color = P4Palette.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        if (controller.submittedSearch.isNotBlank()) controller.submitSearch("")
-                        else controller.loadActiveRegionCatalog(forceRefresh = true)
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(P4Palette.BgCard),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_refresh),
-                        contentDescription = "刷新",
-                        tint = P4Palette.TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = controller.searchQuery,
-                    onValueChange = { controller.searchQuery = it },
-                    placeholder = { Text("搜索${controller.activeRegion.shortLabel}应用...", fontSize = 13.sp, maxLines = 1) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { controller.submitSearch(controller.searchQuery) }),
-                    colors = p4FieldColors(),
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = controller.activeRegion.labelZh,
+                    color = P4Palette.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
-                Button(
-                    onClick = { controller.submitSearch(controller.searchQuery) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(50.dp),
-                ) {
-                    Text("搜索")
-                }
+                Text(
+                    text = if (controller.submittedSearch.isNotBlank()) {
+                        "搜索「${controller.submittedSearch}」 · ${visibleApps.size} 项结果"
+                    } else {
+                        "${controller.activeDevice.displayName} (${controller.activeDevice.code}) · ${visibleApps.size} 款应用"
+                    },
+                    color = P4Palette.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            P4CompactInput(
+                value = controller.searchQuery,
+                onValueChange = { controller.searchQuery = it },
+                placeholder = "搜索${controller.activeRegion.shortLabel}应用...",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { controller.submitSearch(controller.searchQuery) }),
+                modifier = Modifier.width(240.dp),
+            )
+            Button(
+                onClick = { controller.submitSearch(controller.searchQuery) },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier.height(38.dp),
+            ) {
+                Text("搜索", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            IconButton(
+                onClick = {
+                    if (controller.submittedSearch.isNotBlank()) controller.submitSearch("")
+                    else controller.loadActiveRegionCatalog(forceRefresh = true)
+                },
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(P4Palette.BgCard),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = "刷新",
+                    tint = P4Palette.TextPrimary,
+                    modifier = Modifier.size(17.dp),
+                )
             }
         }
 
@@ -523,7 +536,7 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -532,21 +545,21 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
                     .clip(RoundedCornerShape(10.dp))
                     .background(P4Palette.BgCard)
                     .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 PriceFilter.entries.forEach { filter ->
                     val selected = controller.priceFilter == filter
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) P4Palette.AccentBlue else Color.Transparent)
+                            .background(if (selected) P4Palette.PrimarySurface else Color.Transparent)
                             .clickable { controller.selectPriceFilter(filter) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = filter.labelZh,
-                            color = if (selected) Color.White else P4Palette.TextSecondary,
-                            fontSize = 13.sp,
+                            color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -556,24 +569,24 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
             Row(
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(start = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("头显目录：", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+                Text("头显目录：", color = P4Palette.TextSecondary, fontSize = 12.sp)
                 PicoDevice.entries.forEach { device ->
                     val active = controller.activeDevice == device
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) P4Palette.AccentBlueSoft else P4Palette.BgCard)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (active) P4Palette.PrimarySurface else P4Palette.BgCard)
                             .clickable { controller.selectDevice(device) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = device.displayName.removePrefix("PICO "),
-                            color = if (active) Color.White else P4Palette.TextSecondary,
-                            fontSize = 12.5.sp,
+                            color = if (active) P4Palette.PrimaryContent else P4Palette.TextSecondary,
+                            fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
@@ -581,15 +594,15 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
                 if (controller.activeRegion == StoreRegion.GLOBAL) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (controller.useGlobalSearchMirror) P4Palette.AccentGreen.copy(alpha = 0.22f) else P4Palette.BgCard)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (controller.useGlobalSearchMirror) P4Palette.BgSelected else P4Palette.BgCard)
                             .clickable { controller.toggleGlobalSearchMirror() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = if (controller.useGlobalSearchMirror) "全球镜像: 开" else "全球镜像: 关",
-                            color = if (controller.useGlobalSearchMirror) P4Palette.AccentGreen else P4Palette.TextSecondary,
-                            fontSize = 12.5.sp,
+                            color = if (controller.useGlobalSearchMirror) P4Palette.TextPrimary else P4Palette.TextSecondary,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -597,13 +610,13 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         HorizontalDivider(color = P4Palette.BorderSubtle)
 
         if (controller.detailLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(color = P4Palette.AccentBlue)
+                    CircularProgressIndicator(color = P4Palette.TextSecondary)
                     Text("正在读取应用详情...", color = P4Palette.TextSecondary)
                 }
             }
@@ -614,7 +627,7 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
         if (err != null && visibleApps.isEmpty() && !controller.catalogLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(err, color = P4Palette.AccentRed, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(err, color = P4Palette.StatusError, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Button(onClick = { controller.loadActiveRegionCatalog(forceRefresh = true) }) { Text("重新加载") }
                 }
             }
@@ -623,18 +636,18 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
 
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(minSize = 270.dp),
+            columns = GridCells.Adaptive(minSize = 250.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(24.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (controller.catalogLoading && visibleApps.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(modifier = Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = P4Palette.AccentBlue)
+                        CircularProgressIndicator(color = P4Palette.TextSecondary)
                     }
                 }
             }
@@ -725,8 +738,8 @@ private fun P4DetailView(detail: PublicItem, controller: SpatialStoreController)
                 onClick = { controller.toggleFavorite(detail) },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFav) P4Palette.AccentBlue else P4Palette.BgCard,
-                    contentColor = P4Palette.TextPrimary,
+                    containerColor = if (isFav) P4Palette.PrimarySurface else P4Palette.BgCardRaised,
+                    contentColor = if (isFav) P4Palette.PrimaryContent else P4Palette.TextPrimary,
                 ),
             ) {
                 Text(if (isFav) "已收藏" else "收藏")
@@ -787,7 +800,7 @@ private fun P4DetailView(detail: PublicItem, controller: SpatialStoreController)
                                 P4Palette.TextSecondary,
                             )
                             if (detail.score != null) {
-                                P4Badge("★ ${String.format(Locale.US, "%.1f", detail.score)}", P4Palette.BgCardRaised, P4Palette.AccentAmber)
+                                P4Badge("★ ${String.format(Locale.US, "%.1f", detail.score)}", P4Palette.BgCardRaised, P4Palette.TextPrimary)
                             }
                         }
                         if (installed != null) {
@@ -797,7 +810,7 @@ private fun P4DetailView(detail: PublicItem, controller: SpatialStoreController)
                                 } else {
                                     "本机已安装：v${installed.versionName} (${installed.versionCode})（已是最新）"
                                 },
-                                color = if (hasUpdate) P4Palette.AccentAmber else P4Palette.AccentGreen,
+                                color = if (hasUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -941,7 +954,7 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
             val progress = controller.updateScanProgress
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(color = P4Palette.AccentBlue)
+                    CircularProgressIndicator(color = P4Palette.TextSecondary)
                     Text(
                         text = if (progress != null && progress.second > 0) {
                             "正在跨区比对版本：${progress.first} / ${progress.second}..."
@@ -974,7 +987,7 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
 
             if (controller.availableUpdates.isNotEmpty()) {
                 item {
-                    Text("有新版本可更新（${controller.availableUpdates.size}）", color = P4Palette.AccentAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("有新版本可更新（${controller.availableUpdates.size}）", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
                 items(controller.availableUpdates, key = { it.installed.packageName }) { candidate ->
                     P4UpdateRow(candidate = candidate, controller = controller, isUpdate = true)
@@ -988,7 +1001,7 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("所有已匹配商店的本地应用均为最新版本", color = P4Palette.AccentGreen, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("所有已匹配商店的本地应用均为最新版本", color = P4Palette.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                             Text("更新检测会自动同时查询中国区与全球区商店，并标注对应区域。", color = P4Palette.TextSecondary, fontSize = 13.sp)
                         }
                     }
@@ -1043,7 +1056,7 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, if (hasUpdate) P4Palette.AccentAmber else P4Palette.BorderSubtle),
+        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1071,7 +1084,7 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
                             controller.selfUpdateError != null -> "当前 v${controller.appVersionName} · 检测失败：${controller.selfUpdateError}"
                             else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
                         },
-                        color = if (hasUpdate) P4Palette.AccentAmber else P4Palette.TextSecondary,
+                        color = if (hasUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
                         fontSize = 12.5.sp,
                     )
                 }
@@ -1104,13 +1117,13 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) P4Palette.AccentBlueSoft else P4Palette.BgCardRaised)
+                            .background(if (selected) P4Palette.PrimarySurface else P4Palette.BgCardRaised)
                             .clickable { controller.selectSelfUpdateMirrorMode(mode) }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = mode.labelZh,
-                            color = if (selected) Color.White else P4Palette.TextSecondary,
+                            color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         )
@@ -1143,7 +1156,7 @@ private fun P4StatCard(title: String, value: String, highlight: Boolean, modifie
             Text(title, color = P4Palette.TextSecondary, fontSize = 12.5.sp)
             Text(
                 text = value,
-                color = if (highlight) P4Palette.AccentAmber else P4Palette.TextPrimary,
+                color = P4Palette.TextPrimary,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -1185,7 +1198,7 @@ private fun P4UpdateRow(candidate: AppUpdateCandidate, controller: SpatialStoreC
                 }
                 Text(
                     text = if (isUpdate) "本地 $localVer  →  商店最新 $remoteVer" else "本地 $localVer · 已是最新",
-                    color = if (isUpdate) P4Palette.AccentAmber else P4Palette.TextSecondary,
+                    color = if (isUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
                     fontSize = 12.5.sp,
                 )
             }
@@ -1218,16 +1231,16 @@ private fun P4FavoritesView(controller: SpatialStoreController) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("暂无收藏应用", color = P4Palette.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("在国区或全球区商店点击卡片上的「收藏」即可保存。", color = P4Palette.TextSecondary)
+                    Text("在国区或全球区商店点击卡片右上角的星标即可收藏。", color = P4Palette.TextSecondary)
                 }
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 270.dp),
+                columns = GridCells.Adaptive(minSize = 250.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(favorites, key = { "${it.region.wireName}:${it.itemId}" }) { app ->
                     P4AppCard(
@@ -1249,10 +1262,54 @@ private fun P4FavoritesView(controller: SpatialStoreController) {
 
 @Composable
 private fun P4DualAccountsView(controller: SpatialStoreController, wide: Boolean = true) {
+    var selectedTab by rememberSaveable { mutableStateOf(controller.activeRegion) }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-            Text("双区账号并行管理", color = P4Palette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("中国区与全球区会话独立加密保存在本机 Keystore，可同时保持登录，切换商店无需重登", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("双区账号并行管理", color = P4Palette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    "中国区与全球区会话独立加密保存，可同时在线无需重登",
+                    color = P4Palette.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!wide) {
+                Row(
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(P4Palette.BgCard)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    StoreRegion.entries.forEach { region ->
+                        val active = selectedTab == region
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) P4Palette.PrimarySurface else Color.Transparent)
+                                .clickable { selectedTab = region }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = region.shortLabel,
+                                color = if (active) P4Palette.PrimaryContent else P4Palette.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
         }
         HorizontalDivider(color = P4Palette.BorderSubtle)
         if (wide) {
@@ -1261,11 +1318,11 @@ private fun P4DualAccountsView(controller: SpatialStoreController, wide: Boolean
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                P4CnAccountCard(controller.cnAccount, controller, Modifier.weight(1f))
-                P4GlobalAccountCard(controller.globalAccount, controller, Modifier.weight(1f))
+                P4CnAccountCard(controller.cnAccount, controller, Modifier.weight(1f), horizontalSplit = false)
+                P4GlobalAccountCard(controller.globalAccount, controller, Modifier.weight(1f), horizontalSplit = false)
             }
         } else {
             Column(
@@ -1273,38 +1330,45 @@ private fun P4DualAccountsView(controller: SpatialStoreController, wide: Boolean
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(14.dp),
             ) {
-                P4CnAccountCard(controller.cnAccount, controller, Modifier.fillMaxWidth())
-                P4GlobalAccountCard(controller.globalAccount, controller, Modifier.fillMaxWidth())
+                if (selectedTab == StoreRegion.CN) {
+                    P4CnAccountCard(controller.cnAccount, controller, Modifier.fillMaxWidth(), horizontalSplit = true)
+                } else {
+                    P4GlobalAccountCard(controller.globalAccount, controller, Modifier.fillMaxWidth(), horizontalSplit = true)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun P4CnAccountCard(account: SignedInAccount?, controller: SpatialStoreController, modifier: Modifier = Modifier) {
+private fun P4CnAccountCard(
+    account: SignedInAccount?,
+    controller: SpatialStoreController,
+    modifier: Modifier = Modifier,
+    horizontalSplit: Boolean = false,
+) {
     var countryCode by rememberSaveable { mutableStateOf("86") }
     var mobile by rememberSaveable { mutableStateOf("") }
     var smsCode by rememberSaveable { mutableStateOf("") }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
         border = BorderStroke(1.dp, P4Palette.BorderSubtle),
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("中国区账号 (CN)", color = P4Palette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("appstore-cn.picoxr.com", color = P4Palette.TextSecondary, fontSize = 12.sp)
+                    Text("中国区账号 (CN)", color = P4Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("appstore-cn.picoxr.com", color = P4Palette.TextSecondary, fontSize = 11.sp)
                 }
                 P4Badge(
                     if (account != null) "已登录在线" else "未登录",
-                    if (account != null) P4Palette.AccentGreen else P4Palette.BgCardRaised,
-                    if (account != null) Color(0xFF042015) else P4Palette.TextSecondary,
+                    if (account != null) P4Palette.PrimarySurface else P4Palette.BgCardRaised,
+                    if (account != null) P4Palette.PrimaryContent else P4Palette.TextSecondary,
                 )
             }
             HorizontalDivider(color = P4Palette.BorderSubtle)
@@ -1318,76 +1382,111 @@ private fun P4CnAccountCard(account: SignedInAccount?, controller: SpatialStoreC
                 )
             } else {
                 controller.cnRiskControlHint?.let { hint ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF4A181F), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(hint, color = P4Palette.TextPrimary, fontSize = 12.5.sp)
-                            Button(onClick = { controller.launchWebSsoLogin(StoreRegion.CN) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("立即使用官方网页登录（支持滑块验证）")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = P4Palette.BgCardRaised,
+                        border = BorderStroke(1.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(hint, color = P4Palette.StatusError, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = { controller.launchWebSsoLogin(StoreRegion.CN) },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text("网页登录", fontSize = 12.sp)
                             }
                         }
                     }
                 }
-                Text("方式一：手机号短信直登", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = countryCode,
-                        onValueChange = { countryCode = it.filter(Char::isDigit).take(3) },
-                        modifier = Modifier.width(88.dp),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = p4FieldColors(),
-                    )
-                    OutlinedTextField(
-                        value = mobile,
-                        onValueChange = { mobile = it.filter(Char::isDigit).take(14) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("请输入中国区手机号", fontSize = 13.sp) },
-                        shape = RoundedCornerShape(10.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        colors = p4FieldColors(),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = smsCode,
-                        onValueChange = { smsCode = it.filter(Char::isDigit).take(6) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("6 位短信验证码", fontSize = 13.sp) },
-                        shape = RoundedCornerShape(10.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = p4FieldColors(),
-                    )
-                    OutlinedButton(
-                        onClick = { controller.sendCnSmsCode(countryCode, mobile) },
-                        enabled = !controller.authBusy && mobile.length >= 5,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(50.dp),
-                    ) {
-                        Text(if (controller.cnSmsTicket != null) "重新发送" else "发送验证码")
+
+                val smsSection: @Composable (Modifier) -> Unit = { mod ->
+                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("方式一：手机号短信直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            P4CompactInput(
+                                value = countryCode,
+                                onValueChange = { countryCode = it.filter(Char::isDigit).take(3) },
+                                placeholder = "86",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.width(62.dp),
+                            )
+                            P4CompactInput(
+                                value = mobile,
+                                onValueChange = { mobile = it.filter(Char::isDigit).take(14) },
+                                placeholder = "中国区手机号",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            P4CompactInput(
+                                value = smsCode,
+                                onValueChange = { smsCode = it.filter(Char::isDigit).take(6) },
+                                placeholder = "6 位验证码",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = { controller.sendCnSmsCode(countryCode, mobile) },
+                                enabled = !controller.authBusy && mobile.length >= 5,
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(38.dp),
+                            ) {
+                                Text(if (controller.cnSmsTicket != null) "重发" else "发验证码", fontSize = 12.sp)
+                            }
+                        }
+                        Button(
+                            onClick = { controller.loginCnSms(countryCode, mobile, smsCode) },
+                            enabled = !controller.authBusy && mobile.length >= 5 && smsCode.length == 6 && controller.cnSmsTicket != null,
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                        ) {
+                            Text(if (controller.authBusy) "正在登录..." else "短信登录中国区", fontSize = 12.5.sp)
+                        }
                     }
                 }
-                Button(
-                    onClick = { controller.loginCnSms(countryCode, mobile, smsCode) },
-                    enabled = !controller.authBusy && mobile.length >= 5 && smsCode.length == 6 && controller.cnSmsTicket != null,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Text(if (controller.authBusy) "正在登录..." else "短信登录中国区")
+
+                val ssoSection: @Composable (Modifier) -> Unit = { mod ->
+                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("方式二：官方 SSO 网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "支持短信/密码/滑块验证，登录完成后自动捕获会话并返回。",
+                            color = P4Palette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                        OutlinedButton(
+                            onClick = { controller.launchWebSsoLogin(StoreRegion.CN) },
+                            enabled = !controller.authBusy,
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                        ) {
+                            Text("打开中国区官方网页登录", fontSize = 12.5.sp)
+                        }
+                    }
                 }
 
-                HorizontalDivider(color = P4Palette.BorderSubtle)
-                Text("方式二：官方 SSO 网页登录（推荐，免风控）", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("支持短信/密码/滑块验证，登录完成后自动捕获会话并返回。", color = P4Palette.TextSecondary, fontSize = 12.sp)
-                Button(
-                    onClick = { controller.launchWebSsoLogin(StoreRegion.CN) },
-                    enabled = !controller.authBusy,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Text("打开中国区官方网页登录")
+                if (horizontalSplit) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        smsSection(Modifier.weight(1.25f))
+                        ssoSection(Modifier.weight(1f))
+                    }
+                } else {
+                    smsSection(Modifier.fillMaxWidth())
+                    HorizontalDivider(color = P4Palette.BorderSubtle)
+                    ssoSection(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -1395,26 +1494,31 @@ private fun P4CnAccountCard(account: SignedInAccount?, controller: SpatialStoreC
 }
 
 @Composable
-private fun P4GlobalAccountCard(account: SignedInAccount?, controller: SpatialStoreController, modifier: Modifier = Modifier) {
+private fun P4GlobalAccountCard(
+    account: SignedInAccount?,
+    controller: SpatialStoreController,
+    modifier: Modifier = Modifier,
+    horizontalSplit: Boolean = false,
+) {
     var email by rememberSaveable { mutableStateOf("") }
     var emailCode by rememberSaveable { mutableStateOf("") }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
         border = BorderStroke(1.dp, P4Palette.BorderSubtle),
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("全球区账号 (Global)", color = P4Palette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("appstore-us.picoxr.com", color = P4Palette.TextSecondary, fontSize = 12.sp)
+                    Text("全球区账号 (Global)", color = P4Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("appstore-us.picoxr.com", color = P4Palette.TextSecondary, fontSize = 11.sp)
                 }
                 P4Badge(
                     if (account != null) "已登录在线" else "未登录",
-                    if (account != null) P4Palette.AccentGreen else P4Palette.BgCardRaised,
-                    if (account != null) Color(0xFF042015) else P4Palette.TextSecondary,
+                    if (account != null) P4Palette.PrimarySurface else P4Palette.BgCardRaised,
+                    if (account != null) P4Palette.PrimaryContent else P4Palette.TextSecondary,
                 )
             }
             HorizontalDivider(color = P4Palette.BorderSubtle)
@@ -1427,55 +1531,77 @@ private fun P4GlobalAccountCard(account: SignedInAccount?, controller: SpatialSt
                     onLogout = { controller.logout(StoreRegion.GLOBAL) },
                 )
             } else {
-                Text("邮箱验证码登录", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("请输入 PICO 全球账号注册邮箱", fontSize = 13.sp) },
-                    shape = RoundedCornerShape(10.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    colors = p4FieldColors(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = emailCode,
-                        onValueChange = { emailCode = it.trim() },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("邮件验证码", fontSize = 13.sp) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = p4FieldColors(),
-                    )
-                    OutlinedButton(
-                        onClick = { controller.sendGlobalEmailCode(email) },
-                        enabled = !controller.authBusy && email.contains("@"),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(50.dp),
-                    ) {
-                        Text(if (controller.globalCodeSent) "重新发送" else "发送验证码")
+                val emailSection: @Composable (Modifier) -> Unit = { mod ->
+                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("邮箱验证码登录", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        P4CompactInput(
+                            value = email,
+                            onValueChange = { email = it },
+                            placeholder = "PICO 全球账号注册邮箱",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            P4CompactInput(
+                                value = emailCode,
+                                onValueChange = { emailCode = it.trim() },
+                                placeholder = "邮件验证码",
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = { controller.sendGlobalEmailCode(email) },
+                                enabled = !controller.authBusy && email.contains("@"),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(38.dp),
+                            ) {
+                                Text(if (controller.globalCodeSent) "重发" else "发验证码", fontSize = 12.sp)
+                            }
+                        }
+                        Button(
+                            onClick = { controller.loginGlobalEmail(email, emailCode) },
+                            enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                        ) {
+                            Text(if (controller.authBusy) "正在登录..." else "登录全球区", fontSize = 12.5.sp)
+                        }
                     }
                 }
-                Button(
-                    onClick = { controller.loginGlobalEmail(email, emailCode) },
-                    enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Text(if (controller.authBusy) "正在登录..." else "登录全球区")
+
+                val ssoSection: @Composable (Modifier) -> Unit = { mod ->
+                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("备选方式：官方网页登录", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "在内置全球官网登录页完成登录并自动保存全球区会话。",
+                            color = P4Palette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                        OutlinedButton(
+                            onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
+                            enabled = !controller.authBusy,
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                        ) {
+                            Text("打开全球区官方网页登录", fontSize = 12.5.sp)
+                        }
+                    }
                 }
 
-                HorizontalDivider(color = P4Palette.BorderSubtle)
-                Text("备选方式：官方网页登录", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("在内置全球官网登录页完成登录并自动保存全球区会话。", color = P4Palette.TextSecondary, fontSize = 12.sp)
-                OutlinedButton(
-                    onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
-                    enabled = !controller.authBusy,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                ) {
-                    Text("打开全球区官方网页登录")
+                if (horizontalSplit) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        emailSection(Modifier.weight(1.25f))
+                        ssoSection(Modifier.weight(1f))
+                    }
+                } else {
+                    emailSection(Modifier.fillMaxWidth())
+                    HorizontalDivider(color = P4Palette.BorderSubtle)
+                    ssoSection(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -1485,17 +1611,17 @@ private fun P4GlobalAccountCard(account: SignedInAccount?, controller: SpatialSt
 @Composable
 private fun P4SignedInBody(account: SignedInAccount, busy: Boolean, onVerify: () -> Unit, onLogout: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("账号标识：${account.displayLabel}", color = P4Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text("UID：${account.auth.uid}", color = P4Palette.TextSecondary, fontSize = 13.sp)
-        Text("登录方式：${account.loginMethod.labelZh}", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
-        Spacer(Modifier.height(6.dp))
+        Text("账号标识：${account.displayLabel}", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("UID：${account.auth.uid}", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+        Text("登录方式：${account.loginMethod.labelZh}", color = P4Palette.TextSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onVerify, enabled = !busy, shape = RoundedCornerShape(10.dp)) { Text("验证会话状态") }
+            OutlinedButton(onClick = onVerify, enabled = !busy, shape = RoundedCornerShape(9.dp)) { Text("验证会话状态") }
             Button(
                 onClick = onLogout,
                 enabled = !busy,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = P4Palette.AccentRed, contentColor = Color.White),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = P4Palette.BgCardRaised, contentColor = P4Palette.StatusError),
             ) {
                 Text("退出${account.region.shortLabel}")
             }
@@ -1504,41 +1630,42 @@ private fun P4SignedInBody(account: SignedInAccount, busy: Boolean, onVerify: ()
 }
 
 @Composable
-private fun P4QuickLoginDialog(region: StoreRegion, controller: SpatialStoreController) {
+private fun P4QuickLoginDialog(region: StoreRegion, controller: SpatialStoreController, density: Density) {
     Dialog(
         onDismissRequest = { controller.dismissLoginDialog() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = P4Palette.BgSidebar,
-            border = BorderStroke(1.dp, P4Palette.BorderSubtle),
-            modifier = Modifier.width(540.dp),
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (region == StoreRegion.CN) {
-                    P4CnAccountCard(controller.cnAccount, controller, Modifier.fillMaxWidth())
-                } else {
-                    P4GlobalAccountCard(controller.globalAccount, controller, Modifier.fillMaxWidth())
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    OutlinedButton(onClick = { controller.dismissLoginDialog() }, shape = RoundedCornerShape(10.dp)) {
-                        Text("关闭")
+        CompositionLocalProvider(LocalDensity provides density) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = P4Palette.BgSidebar,
+                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 620.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (region == StoreRegion.CN) {
+                        P4CnAccountCard(controller.cnAccount, controller, Modifier.fillMaxWidth(), horizontalSplit = true)
+                    } else {
+                        P4GlobalAccountCard(controller.globalAccount, controller, Modifier.fillMaxWidth(), horizontalSplit = true)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        OutlinedButton(
+                            onClick = { controller.dismissLoginDialog() },
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Text("关闭", fontSize = 12.5.sp)
+                        }
                     }
                 }
             }
         }
     }
 }
-
-@Composable
-private fun p4FieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = P4Palette.TextPrimary,
-    unfocusedTextColor = P4Palette.TextPrimary,
-    focusedContainerColor = P4Palette.BgRoot,
-    unfocusedContainerColor = P4Palette.BgRoot,
-    focusedBorderColor = P4Palette.AccentBlue,
-    unfocusedBorderColor = P4Palette.BorderSubtle,
-    focusedPlaceholderColor = P4Palette.TextMuted,
-    unfocusedPlaceholderColor = P4Palette.TextMuted,
-)

@@ -37,11 +37,11 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation"
             android:launchMode="singleTask">
             <layout
-                android:defaultWidth="1120dp"
-                android:defaultHeight="680dp"
+                android:defaultWidth="1280dp"
+                android:defaultHeight="760dp"
                 android:gravity="center"
-                android:minWidth="520dp"
-                android:minHeight="420dp" />
+                android:minWidth="860dp"
+                android:minHeight="560dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
