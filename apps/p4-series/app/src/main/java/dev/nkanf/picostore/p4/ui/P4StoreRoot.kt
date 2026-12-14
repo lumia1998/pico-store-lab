@@ -402,7 +402,7 @@ private fun P4NavItem(label: String, iconRes: Int, selected: Boolean, badge: Str
             modifier = Modifier.weight(1f),
         )
         if (badge != null) {
-            P4Badge(badge, P4Palette.AccentBlue)
+            P4Badge(badge, P4Palette.BgCardRaised, P4Palette.TextSecondary)
         }
     }
 }

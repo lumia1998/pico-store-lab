@@ -292,8 +292,8 @@ fun P4AppCard(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (hasUpdate) P4Palette.AccentAmber else P4Palette.AccentBlue,
-                        contentColor = if (hasUpdate) Color(0xFF1F1300) else Color.White,
+                        containerColor = if (hasUpdate) P4Palette.AccentAmber else P4Palette.BgCardRaised,
+                        contentColor = if (hasUpdate) Color(0xFF1F1300) else P4Palette.TextPrimary,
                     ),
                 ) {
                     Text(

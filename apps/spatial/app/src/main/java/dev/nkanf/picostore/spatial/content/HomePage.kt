@@ -267,7 +267,7 @@ private fun NavItem(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(PicoTheme.colorScheme.interaction)
+                        .background(PicoTheme.colorScheme.fillSecondary)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(

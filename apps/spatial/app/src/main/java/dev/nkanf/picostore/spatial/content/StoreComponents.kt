@@ -278,8 +278,8 @@ fun AppGridCard(
                 enabled = !isDownloading,
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.interaction,
-                    contentColor = Color.White,
+                    containerColor = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.fillSecondary,
+                    contentColor = PicoTheme.colorScheme.labelPrimary,
                 ),
             ) {
                 Text(
