@@ -1,134 +1,23 @@
-# Changelog
-
-All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
+# 更新日志
 
 ## [vr-v0.1.1] - 2026-12-14
 
-### Added
+### 新增
+- **全球区镜像搜索补全**：默认接入 `pico.kanglives.top/api/search` 补全海外搜索结果（顶部支持一键开关，失败自动回退直连），大陆直连无代理也能搜到「疯狂过山车 VR」等完整海外应用。
+- **客户端内置自更新（大陆加速优先）**：新增 `releases/vr-latest.json` 清单与在线升级卡片，支持启动静默检测与一键升级，默认轮询 jsDelivr / gh-proxy / ghfast 等大陆加速节点并强制校验 SHA-256 + APK 压缩包完整性。
 
-- **Global web mirror search**: Global search defaults to `pico.kanglives.top/api/search` (with an on-bar toggle and automatic fallback to direct PICO search), solving IP-based geo-hiding of overseas titles such as Epic Roller Coasters VR when browsing from Mainland China without a proxy.
-- **Built-in client self-updater with Mainland China acceleration**: Added `releases/vr-latest.json` and `AppSelfUpdater` with silent startup checks and an in-app upgrade card in the Updates tab. Supports selectable **China Mirror First** (`jsDelivr`, `gh-proxy.com`, `ghfast.top`, `hk.gh-proxy.com`, `v6.gh-proxy.com`) and **GitHub Direct** modes with automatic failover plus mandatory **SHA-256 + APK ZIP** verification.
-
-### Fixed
-
-- Search and catalog browsing now carry signed-in account credentials (`uid`, `X-Tt-Token`, `Cookie`) with automatic anonymous fallback.
-- Fixed search "Load more" pagination to pass the API's `next_id` cursor instead of page index.
+### 修复
+- 搜索与目录请求自动携带已登录账号鉴权，失效自动回退匿名。
+- 修复搜索“加载更多”未使用 `next_id` 游标的翻页问题。
 
 ## [vr-v0.1.0] - 2026-12-14
 
-### Added
+### 新增
+- **PSP 空间版（`apps/spatial`）**：面向 PICO Space Pro（PICO OS 6 / `minSdk 35`），基于 PICO Spatial SDK `6.3.4` 与纯 SpatialUI 构建。
+- **P4 Series 轻量化版（`apps/p4-series`）**：面向 PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / `minSdk 29`），零毛玻璃深邃暗夜横屏 UI。
+- **双区同时登录**：国区与全球区独立 AES-256-GCM 加密会话，支持原生验证码与国区风控内置官方网页 SSO。
+- **付费应用网页购买**：内置同步 Cookie 的官方网页商店窗口 + 纯系统浏览器兜底 + 返回自动刷新购买状态。
+- **本地应用跨区更新中心**：扫描本机已安装应用并跨国区/全球区比对最新版本，支持一键更新。
 
-- **PSP Spatial VR Edition (`apps/spatial`)**: Standalone 2D Planar Spatial app for PICO Space Pro (PICO OS 6, `minSdk 35`) built on PICO Spatial SDK `6.3.4` and pure SpatialUI glass surfaces.
-- **P4 Series Lightweight VR Edition (`apps/p4-series`)**: Standalone zero-blur dark widescreen VR app for PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5, `minSdk 29`) with no runtime blur overhead.
-- **Simultaneous dual-region login & storefront switching**: Independent AndroidKeyStore (AES-256-GCM) sessions for China and Global accounts, native email/SMS OTP login, plus one-click built-in official WebView SSO fallback for China risk-control (error 7 / 16).
-- **Web store purchasing for paid apps**: Embedded cookie-synced official web store window with external browser-only fallback (avoiding China native store App-Link hijacking) and automatic entitlement refresh on return.
-- **Cross-region local app update center**: Scans installed apps via `PackageManager`, checks newer versions across both China and Global stores, and updates them with one click.
-
-### Fixed
-
-- **Hardened APK download & integrity verification**: Enforces `Accept-Encoding: identity`, retries truncated HTTP `Content-Length` transfers up to 3 times, validates real `ZipFile` + `AndroidManifest.xml` archive readability while tolerating stale PICO CDN `md5`/`size` metadata, checks available storage space before writing, uses a process-wide download lock with `fd.sync()` and atomic moves, and drops strict metadata `setAppPackageName` binding on `PackageInstaller` sessions.
-
-## [Unreleased]
-
-### Added
-
-- Website and TypeScript SDK support the China store. The web download panel gains a **Global / China** switch; search and app details are anonymous and region-scoped against `appstore-cn.picoxr.com`, China sign-in uses a mobile SMS code against `matrix-cn.picovr.com`, and sessions are isolated per region so a global (email) and a China (mobile) login can coexist while each download is authorized against its own region. The SDK adds `StoreRegion`, `storeOptionsForRegion`, `makeMobileAccountRequest`, and client `sendMobileCode`/`loginMobile`, with the China client identity pinned to the B3110 device profile.
-
-- Python CLI `login-window` (alias `login-gui`) opens the official PICO login page in a dedicated browser window, captures the signed-in session via the Chrome DevTools Protocol, verifies it with the account service, closes the window automatically, and saves the region session. A Chromium-based browser is required (Edge and Chrome are preferred; Chromium, Brave, Vivaldi, Opera, Thorium, and Arc also work; Firefox and Safari are unsupported), and the window uses an isolated temporary browser profile.
-
-- Python CLI `search --price free` and `search --price paid` filter the current search page to free or paid apps; the SDK exposes `PicoStoreClient.search(price=...)`, `filter_search_items`, `is_free_price`, and `is_paid_price`.
-
-- On the local dev server, the website's China panel adds official-window sign-in. The user completes mobile verification and any slider in the official browser. The local server captures and verifies the session; hosted Worker sign-in remains local-only.
-
-- Website search gains an **All / Free / Paid** price filter in both regions, with app prices shown in result cards. The region toggle appears in the page header and persists across pages.
-
-- The **All apps** page paginates through the catalog with a 20 / 50 / 100 / All page-size selector and text **Previous** / **Next** controls. The next page is prefetched near the end of the current page, and **All** loads 100-item batches while scrolling.
-- The home featured cards plus the catalog, search and favorite lists reuse the same square icon shown beside the detail-page title. `GET /api/icons` resolves up to 50 item icons per request, and every list resolves those icons before rendering, so the first paint already shows the detail icon instead of the cover.
-
-### Changed
-
-- `GET /api/apps` accepts `page`, `pageSize`, `category`, `price` and `q` in addition to `region`, `device` and `sort`, and returns `total`, `page`, `pageSize` and `pageTotal` alongside the sliced items. List responses fall back to an in-process cache when the Worker Cache API is unavailable, keeping the Node preview responsive without re-crawling the storefront on every reload.
-
-- CI runs Python lint and tests on Ubuntu, Windows, and macOS.
-
-- Python CLI `--locale zh-CN` localizes help, verification-code prompts, validation errors, and result messages. English remains the default; locale does not change the store region.
-
-### Fixed
-
-- Python CLI `search` and `status` print non-ASCII app names directly (UTF-8) instead of `\uXXXX` Unicode escapes.
-
-- Local dev-server official-window login now finds 32-bit Microsoft Edge under `Program Files (x86)` and per-user Chrome under `%LOCALAPPDATA%` on Windows.
-
-- Embedded browser login preserves discovered executable paths across platforms and reports SDK errors in English.
-
-- Python CLI `login-window --region cn` opens the China web SSO at its official entry (`sso.picoxr.com/passport/`) and pins the official web client parameters (`aid=264297`, `account_sdk_source=sso`, `sdk_version=2.2.2`, `language=zh`) instead of relying on the page's undocumented defaults; the international URL is unchanged. Documentation now recommends `login-window` for China because the direct command-line SMS flow can be rejected by PICO device risk control (error 7) without the official device-registration and risk SDKs.
-
-## [0.2.0] - 2026-09-23
-
-### Added
-
-- Android Lab shows the latest Lab release announcement once per version and keeps it available from the account menu.
-- Android Lab supports independently updated Matrix compatibility profiles.
-- Android Lab offers international-region PICO sign-in adaptation for supported apps, including a Virtual Desktop profile and a general profile for other Matrix apps.
-- Virtual Desktop has its own catalog page and appears among the recommended apps; the website includes a sign-in guide and a technical explanation.
-
-### Changed
-
-- Profile matching prioritizes app-specific profiles and can attempt a profile when the installed app version differs from the validated version.
-- Android warns before installing an unadapted app that depends on PICO account components.
-
-## [0.1.3] - 2026-09-22
-
-### Added
-
-- Bilingual, crawlable public pages for VRChat and YouTube VR, including app details, installation steps, FAQs, canonical URLs, alternate-language links, JSON-LD, sitemap, and robots rules.
-- A dedicated guide for installing international PICO apps from a China-region headset without changing the headset region, using the user’s own PICO international account.
-- Static download/about pages, app media metadata, social preview assets, site verification files, and privacy-aware aggregate discovery counters.
-
-### Changed
-
-- The website now serves generated pages for search engines and AI answer systems while keeping the existing same-origin sign-in and download flow.
-- README links now point directly to the public app pages, guide, and client downloads.
-
-## [0.1.2] - 2026-09-19
-
-### Added
-
-- Native GPUI desktop app for Windows, macOS, and Linux, with application search, email sign-in, and a save dialog for APK downloads.
-- Browser downloads and PICO international account registration links.
-- Desktop installers for x64 and ARM64, plus Python CLI and SDK package distributions.
-- Website icons and English/Chinese screenshots in the getting-started guide.
-- Update checks in desktop and Android apps.
-
-### Changed
-
-- Use system credential storage in the desktop and Python clients, and Android Keystore encryption for saved Android sessions.
-- Put browser downloads first in the guide and simplify installation and account instructions.
-- Give app descriptions and screenshots priority on the website, with a direct path to download.
-- Redesign the Android catalog, app details, and account dialog in the project’s visual style.
-- Remove the browser's downloaded-file verification panel.
-
-### Fixed
-
-- Preserve the signed-in display when switching the website language.
-- Handle alphanumeric email codes, failed logout, stale download links, and interrupted downloads consistently.
-- Require a deliberate action to claim a free app and correctly resume downloads when the app version changes.
-
-## [0.1.1] - 2026-09-18
-
-### Fixed
-
-- Recheck account entitlement after a free claim that committed but returned no order ID; all four SDKs retain the ownership-before-download rule.
-- Show the owned paid-app download state after sign-in, track real download progress, support system/light/dark themes with readable input text, and permit mixed-case verification codes on Android.
-
-
-## [0.1.0] - 2026-09-18
-
-### Added
-
-- Python, TypeScript, Rust, and Kotlin SDKs for catalog search, account sign-in, item lookup, free-offer acquisition, authenticated download metadata, and verified APK downloads.
-- Configurable store request profiles for device identity, language, region, and endpoints.
-- Rust desktop and Python command-line clients.
-- Native Kotlin/Jetpack Compose Android storefront with search, favorites, account sign-in, official listing details, and system-confirmed installation. Downloads are retained in `Downloads/PICO Store Lab`.
-- English and Chinese documentation and Android UI.
-- Cloudflare catalog and public release metadata at `pico.kanglives.top`.
+### 修复
+- 加固 APK 下载与校验（`Accept-Encoding: identity`、`Content-Length` 截断重试、真实 `ZipFile` + `AndroidManifest.xml` 校验、滞后元数据容错、移除安装会话元数据包名强绑定），解决旧版客户端「下载的文件不完整或已损坏」报错。
