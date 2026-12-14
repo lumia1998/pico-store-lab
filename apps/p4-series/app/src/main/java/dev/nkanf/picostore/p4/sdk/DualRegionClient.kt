@@ -1,0 +1,302 @@
+package dev.nkanf.picostore.p4.sdk
+
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+
+data class StoreResponse(
+    val status: Int,
+    val body: String,
+    val headers: Map<String, List<String>> = emptyMap(),
+) {
+    fun header(name: String): String =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull().orEmpty()
+
+    fun headerValues(name: String): List<String> =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value.orEmpty()
+
+    fun setCookies(): Map<String, String> = buildMap {
+        headerValues("Set-Cookie").forEach { line ->
+            val pair = line.substringBefore(';')
+            val sep = pair.indexOf('=')
+            if (sep > 0) {
+                val key = pair.substring(0, sep).trim()
+                val value = pair.substring(sep + 1).trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) put(key, value)
+            }
+        }
+    }
+}
+
+fun interface StoreTransport {
+    fun execute(request: RequestSpec, retries: Int): StoreResponse
+}
+
+object HttpStoreTransport : StoreTransport {
+    override fun execute(request: RequestSpec, retries: Int): StoreResponse {
+        require(retries > 0) { "at least one request attempt required" }
+        var lastError: Exception? = null
+        repeat(retries) { attempt ->
+            try {
+                val connection = URL(request.url).openConnection() as HttpURLConnection
+                try {
+                    connection.requestMethod = request.method
+                    connection.connectTimeout = 25_000
+                    connection.readTimeout = 25_000
+                    connection.instanceFollowRedirects = request.followRedirects
+                    request.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                    if (request.method == "POST") {
+                        connection.doOutput = true
+                        connection.outputStream.use { it.write(request.body.toByteArray(Charsets.UTF_8)) }
+                    }
+                    val status = connection.responseCode
+                    if (status >= 400) {
+                        if (status < 500 && status != 429) throw StoreApiException("PICO HTTP $status", status)
+                        throw IOException("PICO HTTP $status")
+                    }
+                    val stream = runCatching { connection.inputStream }.getOrNull()
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    require(body.length <= 8 * 1024 * 1024) { "PICO response too large" }
+                    return StoreResponse(
+                        status = status,
+                        body = body,
+                        headers = connection.headerFields.filterKeys { !it.isNullOrEmpty() },
+                    )
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (error: Exception) {
+                if (error is StoreApiException) throw error
+                lastError = error
+                if (attempt + 1 < retries) Thread.sleep((attempt + 1).coerceAtMost(4) * 800L)
+            }
+        }
+        throw StoreApiException("网络请求失败：${lastError?.message ?: "请检查网络连接"}", cause = lastError)
+    }
+}
+
+class DualRegionClient(
+    private val transport: StoreTransport = HttpStoreTransport,
+) {
+    fun search(word: String, config: StoreConfig, nextId: Int = 1, size: Int = 20): SearchPage =
+        DualRegionProtocol.parseSearchResults(
+            transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size), 3).body,
+            config.region,
+        )
+
+    fun sectionPage(sectionId: Int, config: StoreConfig, page: Int = 1, size: Int = 40): SectionPage =
+        DualRegionProtocol.parseSectionPage(
+            transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size), 3).body,
+            config.region,
+        )
+
+    fun browseCatalog(config: StoreConfig, page: Int = 1, size: Int = 36): SectionPage {
+        val merged = linkedMapOf<String, StoreAppSummary>()
+        var hasMore = false
+        for (sectionId in config.sectionIds) {
+            val result = sectionPage(sectionId, config, page = page, size = size)
+            result.items.forEach { merged.putIfAbsent(it.itemId, it) }
+            if (result.hasMore) hasMore = true
+        }
+        return SectionPage(merged.values.toList(), hasMore)
+    }
+
+    fun itemByPackage(packageName: String, config: StoreConfig, auth: PicoAuth? = null): PublicItem =
+        DualRegionProtocol.parseItemByPackage(
+            transport.execute(DualRegionProtocol.itemByPackageRequest(packageName, config, auth), 2).body,
+            expectedPackageName = packageName,
+            config = config,
+        )
+
+    fun item(target: StoreTarget, config: StoreConfig, auth: PicoAuth? = null): PublicItem =
+        DualRegionProtocol.parseItemByPackage(
+            transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, auth), 3).body,
+            expectedPackageName = target.packageName,
+            config = config,
+            expectedItemId = target.itemId,
+        )
+
+    fun acquireFree(item: PublicItem, auth: PicoAuth, config: StoreConfig): String =
+        DualRegionProtocol.parseFreeAcquisition(
+            transport.execute(DualRegionProtocol.freeAcquisitionRequest(auth, item, config), 1).body,
+        )
+
+    fun ensureEntitlement(target: StoreTarget, auth: PicoAuth, config: StoreConfig): PublicItem {
+        val current = item(target, config, auth)
+        if (current.isOwned) return current
+        if (current.offerExists == false) {
+            throw StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
+        }
+        if (!current.isFree) {
+            throw StoreApiException("该应用为付费应用，请先在官方商店购买后再下载")
+        }
+        val acquisitionError = runCatching { acquireFree(current, auth, config) }.exceptionOrNull()
+        repeat(3) { attempt ->
+            val updated = runCatching { item(target, config, auth) }.getOrNull()
+            if (updated?.isOwned == true) return updated
+            if (attempt < 2) Thread.sleep(450)
+        }
+        if (acquisitionError != null) throw acquisitionError
+        throw StoreApiException("免费领取后未能确认应用权益，请稍后重试")
+    }
+
+    fun downloadInfo(target: StoreTarget, auth: PicoAuth, config: StoreConfig): DownloadInfo =
+        DualRegionProtocol.parseDownloadInfo(
+            transport.execute(DualRegionProtocol.downloadInfoRequest(auth, target, config), 3).body,
+            target,
+        )
+
+    fun entitledDownloadInfo(target: StoreTarget, auth: PicoAuth, config: StoreConfig): DownloadInfo {
+        ensureEntitlement(target, auth, config)
+        return downloadInfo(target, auth, config)
+    }
+
+    fun sendGlobalEmailCode(email: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)) {
+        val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("send-code", email, null, config), 1)
+        parseMatrixAccountData(response.body)
+    }
+
+    fun loginGlobalEmail(email: String, code: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)): PicoAuth {
+        val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("login", email, code, config), 1)
+        val data = parseMatrixAccountData(response.body)
+        val cookies = response.setCookies()
+        val uid = data.optString("user_id_str").ifBlank { data.opt("user_id")?.toString() ?: "0" }
+        val auth = PicoAuth(
+            uid = uid,
+            token = response.header("x-tt-token"),
+            cookies = cookies,
+            region = StoreRegion.GLOBAL,
+        )
+        if (!auth.isUsable) throw StoreApiException("全球区登录未返回有效会话凭据")
+        return auth
+    }
+
+    fun sendCnSmsCode(
+        countryCode: String,
+        mobile: String,
+        config: StoreConfig = StoreConfig.forRegion(StoreRegion.CN),
+    ): CnSmsTicket {
+        val response = transport.execute(DualRegionProtocol.cnSsoSendCodeRequest(countryCode, mobile, config), 1)
+        val root = runCatching { JSONObject(response.body) }.getOrElse {
+            throw StoreApiException("国区短信接口返回异常，请改用官方网页登录")
+        }
+        val errorCode = root.optInt("error_code", -1)
+        if (errorCode != 0) {
+            throw DualRegionProtocol.classifyCnSsoError(errorCode, root.optString("description"))
+        }
+        val ticket = root.optString("mobile_ticket")
+        if (!Regex("^mobile_ticket_[A-Za-z0-9]+$").matches(ticket)) {
+            throw StoreApiException("未获取到短信凭证，请改用官方网页登录")
+        }
+        return CnSmsTicket(mobileTicket = ticket, cookies = response.setCookies())
+    }
+
+    fun loginCnSms(
+        countryCode: String,
+        mobile: String,
+        code: String,
+        ticket: CnSmsTicket,
+        config: StoreConfig = StoreConfig.forRegion(StoreRegion.CN),
+    ): PicoAuth {
+        val response = transport.execute(
+            DualRegionProtocol.cnSsoQuickLoginRequest(countryCode, mobile, code, ticket, config),
+            1,
+        )
+        val root = if (response.body.isNotBlank()) {
+            runCatching { JSONObject(response.body) }.getOrNull() ?: JSONObject()
+        } else {
+            JSONObject()
+        }
+        if (root.has("error_code") && root.optInt("error_code", 0) != 0) {
+            val codeNum = root.optInt("error_code", -1)
+            throw DualRegionProtocol.classifyCnSsoError(codeNum, root.optString("description"))
+        }
+        val data = root.optJSONObject("data") ?: JSONObject()
+        val cookies = linkedMapOf<String, String>()
+        cookies.putAll(ticket.cookies)
+        cookies.putAll(response.setCookies())
+
+        val redirectUrl = data.optString("redirect_url").ifBlank { root.optString("redirect_url") }
+        if (redirectUrl.isNotBlank()) {
+            followSsoRedirects(redirectUrl, cookies, config)
+        }
+        DualRegionProtocol.SESSION_COOKIE_NAMES.forEach { name ->
+            val v = data.optString(name)
+            if (v.isNotBlank()) cookies[name] = v
+        }
+        val nestedCookies = data.optJSONObject("cookies")
+        if (nestedCookies != null) {
+            nestedCookies.keys().forEach { k ->
+                val v = nestedCookies.optString(k)
+                if (v.isNotBlank()) cookies[k] = v
+            }
+        }
+        val token = response.header("x-tt-token").ifBlank {
+            data.optString("x_tt_token").ifBlank { data.optString("x-tt-token") }
+        }
+        val persisted = DualRegionProtocol.extractPersistableCookies(cookies).ifEmpty { cookies }
+        if (token.isEmpty() && !DualRegionProtocol.hasSessionCookie(persisted)) {
+            throw RiskControlException("短信登录未返回有效会话，请改用官方网页登录完成验证")
+        }
+        val candidate = PicoAuth(
+            uid = data.optString("user_id_str")
+                .ifBlank { data.opt("user_id")?.toString().orEmpty() }
+                .ifBlank { root.optString("user_id_str") }
+                .ifBlank { persisted["uid_tt"] ?: persisted["uid_tt_ss"] ?: "0" },
+            token = token,
+            cookies = persisted,
+            region = StoreRegion.CN,
+        )
+        val verified = runCatching { verifyAccount(candidate, config) }.getOrNull()
+        return if (verified != null) candidate.copy(uid = verified.uid) else candidate
+    }
+
+    fun verifyAccount(auth: PicoAuth, config: StoreConfig): VerifiedAccountInfo {
+        val response = transport.execute(DualRegionProtocol.accountInfoRequest(auth, config), 2)
+        return DualRegionProtocol.parseAccountInfo(response.body)
+    }
+
+    private fun followSsoRedirects(startUrl: String, cookies: MutableMap<String, String>, config: StoreConfig) {
+        var next: String? = startUrl
+        repeat(6) {
+            val current = next ?: return
+            val uri = runCatching { URI(config.ssoHost).resolve(current) }.getOrNull() ?: return
+            if (uri.host?.lowercase() !in DualRegionProtocol.FOLLOW_SSO_HOSTS) return
+            val response = runCatching {
+                transport.execute(
+                    RequestSpec(
+                        url = uri.toString(),
+                        method = "GET",
+                        headers = buildMap {
+                            put("Accept", "text/html,application/xhtml+xml")
+                            put("Referer", "${config.ssoHost.trimEnd('/')}/passport")
+                            if (cookies.isNotEmpty()) {
+                                put("Cookie", cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
+                            }
+                        },
+                        followRedirects = false,
+                    ),
+                    1,
+                )
+            }.getOrNull() ?: return
+            cookies.putAll(response.setCookies())
+            if (response.status !in 300..399) return
+            val location = response.header("Location")
+            if (location.isBlank()) return
+            next = runCatching { uri.resolve(location).toString() }.getOrNull()
+        }
+    }
+
+    private fun parseMatrixAccountData(body: String): JSONObject {
+        val root = JSONObject(body)
+        if (root.optString("message") != "success") {
+            val data = root.optJSONObject("data")
+            val code = data?.optInt("error_code", -1)
+            val desc = data?.optString("description").orEmpty()
+            throw StoreApiException("账号请求被拒绝（${code ?: "?"}）${if (desc.isNotBlank()) "：$desc" else ""}", code)
+        }
+        return root.optJSONObject("data") ?: JSONObject()
+    }
+}

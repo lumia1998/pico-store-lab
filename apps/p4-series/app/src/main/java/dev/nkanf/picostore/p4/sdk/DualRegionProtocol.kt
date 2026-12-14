@@ -1,0 +1,528 @@
+package dev.nkanf.picostore.p4.sdk
+
+import org.json.JSONObject
+import java.math.BigInteger
+import java.net.URI
+import java.net.URLEncoder
+
+object DualRegionProtocol {
+    val SESSION_COOKIE_NAMES = setOf("sessionid", "sessionid_ss", "sid_tt")
+    val PERSIST_COOKIE_NAMES = setOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss")
+    val FOLLOW_SSO_HOSTS = setOf("sso.picoxr.com", "store.picoxr.com", "www.picoxr.com", "sso-global.picoxr.com", "store-global.picoxr.com")
+
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private fun imageUrl(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return null
+        return value.trim().takeIf {
+            uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
+        }
+    }
+
+    private fun iconFromSquare(value: String?): String? {
+        val url = imageUrl(value) ?: return null
+        val path = runCatching { URI(url).path?.lowercase().orEmpty() }.getOrDefault("")
+        if (path.contains("/cover_art/")) return null
+        return if (Regex("/(?:app_)?icon(?:[/\\.]|$)").containsMatchIn(path)) url else null
+    }
+
+    fun encodeAccountField(value: String): String =
+        value.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format((it.toInt() and 0xff) xor 5) }
+
+    private fun formBody(fields: Map<String, String>): String =
+        fields.entries.joinToString("&") { (k, v) -> "${encode(k)}=${encode(v)}" }
+
+    private fun storeHeaders(config: StoreConfig, auth: PicoAuth? = null): Map<String, String> = buildMap {
+        put("Content-Type", "application/json")
+        put("Locale", config.language)
+        if (auth != null) {
+            require(auth.isUsable) { "authenticated PICO session required" }
+            if (auth.token.isNotEmpty()) put("X-Tt-Token", auth.token)
+            if (auth.cookies.isNotEmpty()) {
+                put("Cookie", auth.cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
+            }
+        }
+    }
+
+    private fun storeUrl(
+        path: String,
+        config: StoreConfig,
+        uid: String = "0",
+        timestamp: Long = System.currentTimeMillis() / 1000,
+    ): String {
+        val query = linkedMapOf(
+            "manifest_version_code" to config.manifestVersionCode,
+            "device_name" to config.deviceName,
+            "uid" to uid,
+            "app_id" to config.appId,
+            "app_language" to config.language,
+            "client_type" to config.clientType,
+            "zone_name" to config.zone,
+            "timestamp" to timestamp.toString(),
+        ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
+        return "${config.storeHost.trimEnd('/')}$path?$query"
+    }
+
+    fun itemByPackageRequest(
+        packageName: String,
+        config: StoreConfig,
+        auth: PicoAuth? = null,
+        timestamp: Long = System.currentTimeMillis() / 1000,
+    ): RequestSpec {
+        require(StoreTarget.PACKAGE_REGEX.matches(packageName)) { "valid package name required" }
+        return RequestSpec(
+            url = storeUrl("/api/app/v1/item/info", config, uid = auth?.uid ?: "0", timestamp = timestamp),
+            method = "POST",
+            headers = storeHeaders(config, auth),
+            body = JSONObject().put("package_name", packageName).toString(),
+        )
+    }
+
+    fun parseItemByPackage(
+        text: String,
+        expectedPackageName: String,
+        config: StoreConfig,
+        expectedItemId: String? = null,
+    ): PublicItem {
+        val root = JSONObject(text)
+        val code = root.optInt("code", -1)
+        if (code != 0) throw StoreApiException("PICO item lookup failed: $code", code)
+        val data = root.optJSONObject("data") ?: throw StoreApiException("PICO item lookup missing data")
+        val itemId = data.opt("item_id")?.toString().orEmpty()
+        val packageName = data.optString("package_name")
+        if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) || packageName != expectedPackageName) {
+            throw StoreApiException("PICO returned an unexpected item or package")
+        }
+        if (expectedItemId != null && itemId != expectedItemId) {
+            throw StoreApiException("PICO returned mismatched item ID")
+        }
+        val version = data.optLong("version_code", -1L)
+        if (version <= 0L) throw StoreApiException("PICO returned an invalid version code")
+
+        val cover = data.optJSONObject("cover")
+        val detail = data.optJSONObject("detail")
+        val screenshots = buildList {
+            val images = data.optJSONArray("images")
+            if (images != null) {
+                for (i in 0 until images.length()) {
+                    imageUrl(images.optJSONObject(i)?.optString("image_url"))?.let(::add)
+                }
+            }
+        }
+        val score = data.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        val squareIcon = imageUrl(data.optString("icon")) ?: iconFromSquare(cover?.optString("square"))
+        return PublicItem(
+            itemId = itemId,
+            packageName = packageName,
+            name = data.optString("name", packageName).ifBlank { packageName },
+            versionCode = version,
+            price = data.opt("price")?.toString().orEmpty(),
+            officialUrl = "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/$itemId",
+            region = config.region,
+            iconUrl = squareIcon,
+            coverUrl = imageUrl(cover?.optString("landscape")) ?: imageUrl(cover?.optString("square")),
+            summary = data.optString("abstract"),
+            description = data.optJSONObject("description")?.optString("app_description").orEmpty(),
+            screenshots = screenshots,
+            score = score,
+            ageRating = data.optJSONObject("age_rating")?.optString("name").orEmpty(),
+            genres = detail?.optString("app_genres").orEmpty(),
+            publisher = detail?.optString("app_publisher").orEmpty(),
+            supportedPlatforms = detail?.optString("app_supported_platforms").orEmpty(),
+            appVersion = detail?.optString("app_version").orEmpty(),
+            currency = data.optString("currency"),
+            entitlementStatus = data.optInt("entitlement_status", -1).takeIf { data.has("entitlement_status") },
+            offerExists = data.optBoolean("is_offer_exist").takeIf { data.has("is_offer_exist") },
+        )
+    }
+
+    fun searchRequest(word: String, config: StoreConfig, nextId: Int = 1, size: Int = 20): RequestSpec {
+        require(word.isNotBlank() && word.length <= 100) { "search word required" }
+        val body = JSONObject()
+            .put("word", word.trim())
+            .put("pageable", JSONObject().put("next_id", nextId).put("size", size))
+        return RequestSpec(
+            url = storeUrl("/api/app/v2/search/aggregation", config),
+            method = "POST",
+            headers = storeHeaders(config),
+            body = body.toString(),
+        )
+    }
+
+    fun parseSearchResults(text: String, region: StoreRegion): SearchPage {
+        val root = JSONObject(text)
+        val code = root.optInt("code", -1)
+        if (code != 0) throw StoreApiException("PICO search failed: $code", code)
+        val data = root.optJSONObject("data") ?: return SearchPage(emptyList(), null)
+        val groups = data.optJSONArray("search_list") ?: return SearchPage(emptyList(), null)
+        val seen = linkedSetOf<String>()
+        val results = mutableListOf<StoreAppSummary>()
+        var nextId: Int? = null
+        for (g in 0 until groups.length()) {
+            val group = groups.optJSONObject(g) ?: continue
+            val items = group.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val itemId = item.opt("item_id")?.toString().orEmpty()
+                    val packageName = item.optString("package_name")
+                    if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+                        !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+                        !seen.add(itemId)
+                    ) continue
+                    val cover = item.optJSONObject("cover")
+                    val detail = item.optJSONObject("detail")
+                    val square = imageUrl(cover?.optString("square"))
+                    val icon = imageUrl(item.optString("icon")) ?: iconFromSquare(cover?.optString("square"))
+                    val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                    results += StoreAppSummary(
+                        itemId = itemId,
+                        packageName = packageName,
+                        name = item.optString("name", packageName).ifBlank { packageName },
+                        versionCode = item.optLong("version_code", 0L),
+                        appVersion = detail?.optString("app_version").orEmpty().ifBlank { item.optString("version") },
+                        price = item.opt("price")?.toString().orEmpty(),
+                        currency = item.optString("currency"),
+                        iconUrl = icon,
+                        coverUrl = imageUrl(cover?.optString("landscape")) ?: square,
+                        summary = item.optString("abstract"),
+                        publisher = detail?.optString("app_publisher").orEmpty(),
+                        genres = detail?.optString("app_genres").orEmpty().ifBlank { item.optString("genres") },
+                        score = score,
+                        region = region,
+                    )
+                }
+            }
+            if (group.optBoolean("has_more", false) && nextId == null) {
+                val candidate = group.optInt("next_id", -1)
+                if (candidate > 0) nextId = candidate
+            }
+        }
+        return SearchPage(results, nextId)
+    }
+
+    fun sectionRequest(sectionId: Int, config: StoreConfig, page: Int = 1, size: Int = 50): RequestSpec {
+        require(sectionId > 0 && page in 1..100 && size in 1..100) { "invalid section request" }
+        val body = JSONObject()
+            .put("section_id", sectionId)
+            .put("pageable", JSONObject().put("page", page).put("size", size))
+        return RequestSpec(
+            url = storeUrl("/api/app/v1/section/info", config),
+            method = "POST",
+            headers = storeHeaders(config),
+            body = body.toString(),
+        )
+    }
+
+    fun parseSectionPage(text: String, region: StoreRegion): SectionPage {
+        val root = JSONObject(text)
+        val code = root.optInt("code", -1)
+        // CN store returns 110203 when a section has no more items.
+        if (code == 110203) return SectionPage(emptyList(), false)
+        if (code != 0) throw StoreApiException("PICO section lookup failed: $code", code)
+        val data = root.optJSONObject("data") ?: return SectionPage(emptyList(), false)
+        val rawItems = data.optJSONArray("items") ?: return SectionPage(emptyList(), false)
+        val seen = linkedSetOf<String>()
+        val items = mutableListOf<StoreAppSummary>()
+        for (i in 0 until rawItems.length()) {
+            val item = rawItems.optJSONObject(i) ?: continue
+            val itemId = item.opt("item_id")?.toString().orEmpty().ifBlank { item.opt("safe_item_id")?.toString().orEmpty() }
+            val packageName = item.optString("package_name")
+            if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+                !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+                !seen.add(itemId)
+            ) continue
+            val cover = item.optJSONObject("cover")
+            val detail = item.optJSONObject("detail")
+            val square = imageUrl(cover?.optString("square"))
+            val icon = imageUrl(item.optString("icon")) ?: iconFromSquare(cover?.optString("square"))
+            val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            items += StoreAppSummary(
+                itemId = itemId,
+                packageName = packageName,
+                name = item.optString("name", packageName).ifBlank { packageName },
+                versionCode = item.optLong("version_code", 0L),
+                appVersion = detail?.optString("app_version").orEmpty().ifBlank { item.optString("version") },
+                price = item.opt("price")?.toString().orEmpty(),
+                currency = item.optString("currency"),
+                iconUrl = icon,
+                coverUrl = imageUrl(cover?.optString("landscape")) ?: square,
+                summary = item.optString("abstract"),
+                publisher = detail?.optString("app_publisher").orEmpty(),
+                genres = detail?.optString("app_genres").orEmpty().ifBlank { item.optString("genres") },
+                score = score,
+                region = region,
+            )
+        }
+        return SectionPage(items, data.optBoolean("has_more", false) && items.isNotEmpty())
+    }
+
+    fun freeAcquisitionRequest(auth: PicoAuth, item: PublicItem, config: StoreConfig): RequestSpec {
+        require(item.isFree && item.currency.isNotBlank()) { "free app price and currency required" }
+        val body = JSONObject()
+            .put("item_id", BigInteger(item.itemId))
+            .put("is_free_entitlment", true)
+            .put("currency", item.currency)
+            .put("amount", item.price.ifBlank { "0" })
+            .put("support_cross_pay", false)
+        return RequestSpec(
+            url = storeUrl("/api/app/v1/item/price", config, uid = auth.uid),
+            method = "POST",
+            headers = storeHeaders(config, auth),
+            body = body.toString(),
+        )
+    }
+
+    fun parseFreeAcquisition(text: String): String {
+        val root = JSONObject(text)
+        val code = root.optInt("code", -1)
+        if (code != 0) throw StoreApiException("PICO free acquisition failed: $code", code)
+        val data = root.optJSONObject("data") ?: throw StoreApiException("PICO free acquisition returned no order")
+        if (!data.optBoolean("free", false)) throw StoreApiException("PICO did not confirm a free order")
+        val orderId = data.opt("order_id")?.toString().orEmpty()
+        if (orderId.toBigIntegerOrNull()?.let { it > BigInteger.ZERO } != true) {
+            throw StoreApiException("PICO free acquisition returned no order")
+        }
+        return orderId
+    }
+
+    fun downloadInfoRequest(auth: PicoAuth, target: StoreTarget, config: StoreConfig): RequestSpec = RequestSpec(
+        url = storeUrl("/api/app/v1/download/info", config, uid = auth.uid),
+        method = "POST",
+        headers = storeHeaders(config, auth),
+        body = "{\"item_id\":${target.itemId},\"package_name\":\"${target.packageName}\"}",
+    )
+
+    fun parseDownloadInfo(text: String, target: StoreTarget): DownloadInfo {
+        val root = JSONObject(text)
+        val code = root.optInt("code", -1)
+        if (code != 0) throw StoreApiException("PICO download info failed: $code", code)
+        val data = root.optJSONObject("data") ?: throw StoreApiException("PICO download info missing data")
+        val pkg = data.optJSONObject("package") ?: throw StoreApiException("PICO download info missing package")
+        if (data.opt("item_id")?.toString() != target.itemId || pkg.optString("package_name") != target.packageName) {
+            throw StoreApiException("PICO returned an unexpected download package")
+        }
+        val version = pkg.optLong("version_code", -1L)
+        val size = pkg.optLong("size", -1L)
+        val md5 = pkg.optString("md5")
+        val url = pkg.optString("path")
+        if (version <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !url.startsWith("https://")) {
+            throw StoreApiException("PICO returned incomplete APK metadata")
+        }
+        return DownloadInfo(target.itemId, target.packageName, version, pkg.optString("version"), size, md5.lowercase(), url)
+    }
+
+    fun globalEmailAccountRequest(kind: String, email: String, code: String? = null, config: StoreConfig): RequestSpec {
+        require(config.region == StoreRegion.GLOBAL) { "email OTP is for the Global region" }
+        require(Regex("^\\S+@\\S+\\.\\S+$").matches(email.trim())) { "请输入有效的邮箱地址" }
+        require(kind == "send-code" || kind == "login") { "unknown account action" }
+        if (kind == "login") require(!code.isNullOrBlank()) { "请输入邮箱验证码" }
+        val path = if (kind == "send-code") "/passport/email/send_code/" else "/passport/app/email/code_login/"
+        val query = formBody(
+            linkedMapOf(
+                "multi_login" to "1",
+                "account_sdk_source" to "app",
+                "passport-sdk-version" to "30490",
+                "aid" to config.passportAid,
+                "device_platform" to config.devicePlatform,
+            ),
+        )
+        val fields = if (kind == "send-code") {
+            linkedMapOf(
+                "email" to encodeAccountField(email.trim()),
+                "type" to encodeAccountField("13"),
+                "email_logic_type" to "0",
+                "mix_mode" to "1",
+            )
+        } else {
+            linkedMapOf(
+                "email" to encodeAccountField(email.trim()),
+                "ect_type" to "13",
+                "code" to encodeAccountField(code.orEmpty().trim()),
+                "mix_mode" to "1",
+                "email_logic_type" to "0",
+            )
+        }
+        return RequestSpec(
+            url = "${config.accountHost.trimEnd('/')}$path?$query",
+            method = "POST",
+            headers = mapOf("Content-Type" to "application/x-www-form-urlencoded"),
+            body = formBody(fields),
+        )
+    }
+
+    private fun cnSsoEndpoint(path: String, config: StoreConfig): String {
+        val query = formBody(
+            linkedMapOf(
+                "aid" to config.ssoAid.ifBlank { "264297" },
+                "account_sdk_source" to "sso",
+                "sdk_version" to config.ssoSdkVersion,
+                "language" to "zh",
+            ),
+        )
+        return "${config.ssoHost.trimEnd('/')}$path?$query"
+    }
+
+    fun validateCnMobile(countryCode: String, mobile: String): Pair<String, String> {
+        val cc = countryCode.trim().removePrefix("+")
+        val num = mobile.trim()
+        require(Regex("^[1-9][0-9]{0,2}$").matches(cc)) { "请输入有效的国家区号（如 86）" }
+        require(Regex("^[0-9]{5,14}$").matches(num) && (cc.length + num.length) <= 15) { "请输入有效的手机号" }
+        if (cc == "86") require(Regex("^1[3-9][0-9]{9}$").matches(num)) { "请输入有效的中国大陆 11 位手机号" }
+        return cc to num
+    }
+
+    fun cnSsoSendCodeRequest(countryCode: String, mobile: String, config: StoreConfig): RequestSpec {
+        require(config.region == StoreRegion.CN) { "CN SMS OTP requires CN region" }
+        val (cc, num) = validateCnMobile(countryCode, mobile)
+        val fields = linkedMapOf(
+            "mix_mode" to "1",
+            "mobile" to encodeAccountField("+$cc $num"),
+            "type" to encodeAccountField("24"),
+            "is6Digits" to "1",
+            "fixed_mix_mode" to "1",
+        )
+        return RequestSpec(
+            url = cnSsoEndpoint("/send_activation_code/v2/", config),
+            method = "POST",
+            headers = mapOf(
+                "Content-Type" to "application/x-www-form-urlencoded",
+                "Accept" to "application/json, text/javascript",
+                "Origin" to config.ssoHost.trimEnd('/'),
+                "Referer" to "${config.ssoHost.trimEnd('/')}/passport",
+            ),
+            body = formBody(fields),
+            followRedirects = false,
+        )
+    }
+
+    fun cnSsoQuickLoginRequest(
+        countryCode: String,
+        mobile: String,
+        code: String,
+        ticket: CnSmsTicket,
+        config: StoreConfig,
+    ): RequestSpec {
+        require(config.region == StoreRegion.CN) { "CN SMS login requires CN region" }
+        val (cc, num) = validateCnMobile(countryCode, mobile)
+        val trimmedCode = code.trim()
+        require(Regex("^[0-9]{6}$").matches(trimmedCode)) { "请输入 6 位短信验证码" }
+        require(Regex("^mobile_ticket_[A-Za-z0-9]+$").matches(ticket.mobileTicket)) { "验证码已失效，请重新获取" }
+        val fields = linkedMapOf(
+            "mix_mode" to "1",
+            "mobile" to encodeAccountField("+$cc $num"),
+            "code" to encodeAccountField(trimmedCode),
+            "mobile_ticket" to ticket.mobileTicket,
+            "service" to "${config.webStoreHost.trimEnd('/')}/",
+            "is6Digits" to "1",
+            "fixed_mix_mode" to "1",
+        )
+        val headers = buildMap {
+            put("Content-Type", "application/x-www-form-urlencoded")
+            put("Accept", "application/json, text/javascript")
+            put("Origin", config.ssoHost.trimEnd('/'))
+            put("Referer", "${config.ssoHost.trimEnd('/')}/passport")
+            if (ticket.cookies.isNotEmpty()) {
+                put("Cookie", ticket.cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
+            }
+        }
+        return RequestSpec(
+            url = cnSsoEndpoint("/quick_login/v2/", config),
+            method = "POST",
+            headers = headers,
+            body = formBody(fields),
+            followRedirects = false,
+        )
+    }
+
+    fun ssoLoginStartUrl(config: StoreConfig): String {
+        val service = "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/"
+        val query = linkedMapOf("service" to service)
+        if (config.ssoAid.isNotBlank()) {
+            query["aid"] = config.ssoAid
+            query["account_sdk_source"] = "sso"
+            query["sdk_version"] = config.ssoSdkVersion
+            query["language"] = config.language
+        }
+        return "${config.ssoHost.trimEnd('/')}${config.ssoPassportPath}?${formBody(query)}"
+    }
+
+    fun accountInfoRequest(auth: PicoAuth, config: StoreConfig): RequestSpec {
+        val query = formBody(
+            linkedMapOf(
+                "aid" to config.passportAid,
+                "device_platform" to config.devicePlatform,
+                "account_sdk_source" to "app",
+                "passport-sdk-version" to "30490",
+            ),
+        )
+        val headers = buildMap {
+            if (auth.token.isNotEmpty()) put("X-Tt-Token", auth.token)
+            if (auth.cookies.isNotEmpty()) {
+                put("Cookie", auth.cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
+            }
+        }
+        return RequestSpec(
+            url = "${config.accountHost.trimEnd('/')}/passport/account/info/v2/?$query",
+            method = "GET",
+            headers = headers,
+        )
+    }
+
+    fun parseAccountInfo(text: String): VerifiedAccountInfo {
+        val root = JSONObject(text)
+        if (root.optString("message") != "success") {
+            val data = root.optJSONObject("data")
+            val code = data?.optInt("error_code", -1)
+            val desc = data?.optString("description").orEmpty()
+            throw StoreApiException("账号会话无效 (${code ?: "?"}) $desc".trim(), code)
+        }
+        val data = root.optJSONObject("data") ?: throw StoreApiException("账号服务返回为空")
+        val uid = data.optString("user_id_str").ifBlank { data.opt("user_id")?.toString().orEmpty() }
+        if (!Regex("^[1-9][0-9]{0,19}$").matches(uid)) {
+            throw StoreApiException("账号服务未返回有效的 UID")
+        }
+        val label = listOf(
+            data.optString("screen_name"),
+            data.optString("name"),
+            data.optString("email"),
+            data.optString("mobile"),
+        ).firstOrNull { it.isNotBlank() } ?: "UID $uid"
+        return VerifiedAccountInfo(uid = uid, displayName = label)
+    }
+
+    fun parseCookieHeaderString(cookieHeader: String?): Map<String, String> {
+        if (cookieHeader.isNullOrBlank()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        cookieHeader.split(';').forEach { part ->
+            val trimmed = part.trim()
+            val eq = trimmed.indexOf('=')
+            if (eq > 0) {
+                val key = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) result[key] = value
+            }
+        }
+        return result
+    }
+
+    fun extractPersistableCookies(rawCookies: Map<String, String>): Map<String, String> =
+        rawCookies.filterKeys { it in PERSIST_COOKIE_NAMES }.filterValues { it.isNotBlank() }
+
+    fun hasSessionCookie(cookies: Map<String, String>): Boolean =
+        SESSION_COOKIE_NAMES.any { !cookies[it].isNullOrBlank() }
+
+    fun classifyCnSsoError(errorCode: Int, description: String): StoreApiException {
+        val descSuffix = if (description.isNotBlank()) "：$description" else ""
+        return when (errorCode) {
+            7, 16, 1105, 1109, 1110 -> RiskControlException(
+                "触发 PICO 安全风控（错误码 $errorCode$descSuffix），请点击下方「官方网页登录」完成滑块/短信验证。",
+                errorCode,
+            )
+            1202 -> StoreApiException("短信验证码错误或已过期（$errorCode）$descSuffix", errorCode)
+            1203 -> StoreApiException("账号或手机号校验被拒绝（$errorCode）$descSuffix", errorCode)
+            else -> StoreApiException("国区登录失败（错误码 $errorCode$descSuffix）", errorCode)
+        }
+    }
+}

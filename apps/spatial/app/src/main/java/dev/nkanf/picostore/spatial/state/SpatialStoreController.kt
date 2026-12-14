@@ -1,0 +1,950 @@
+package dev.nkanf.picostore.spatial.state
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.nkanf.picostore.spatial.data.AppUpdateCandidate
+import dev.nkanf.picostore.spatial.data.CrossRegionUpdateChecker
+import dev.nkanf.picostore.spatial.data.DualAccountStore
+import dev.nkanf.picostore.spatial.data.InstalledAppInfo
+import dev.nkanf.picostore.spatial.data.LocalAppScanner
+import dev.nkanf.picostore.spatial.data.LoginMethod
+import dev.nkanf.picostore.spatial.data.SignedInAccount
+import dev.nkanf.picostore.spatial.data.SpatialInstaller
+import dev.nkanf.picostore.spatial.data.StoreImageLoader
+import dev.nkanf.picostore.spatial.data.TrackedAppsStore
+import dev.nkanf.picostore.spatial.platform.SsoWebLoginActivity
+import dev.nkanf.picostore.spatial.platform.StoreWebPurchaseActivity
+import dev.nkanf.picostore.spatial.sdk.CnSmsTicket
+import dev.nkanf.picostore.spatial.sdk.DualRegionClient
+import dev.nkanf.picostore.spatial.sdk.PicoAuth
+import dev.nkanf.picostore.spatial.sdk.PicoDevice
+import dev.nkanf.picostore.spatial.sdk.PublicItem
+import dev.nkanf.picostore.spatial.sdk.RiskControlException
+import dev.nkanf.picostore.spatial.sdk.StoreAppSummary
+import dev.nkanf.picostore.spatial.sdk.StoreConfig
+import dev.nkanf.picostore.spatial.sdk.StoreRegion
+import dev.nkanf.picostore.spatial.sdk.StoreTarget
+import org.json.JSONArray
+import java.util.concurrent.Executors
+
+enum class NavDestination {
+    DISCOVER,
+    UPDATES,
+    FAVORITES,
+    ACCOUNTS,
+}
+
+enum class PriceFilter(val labelZh: String) {
+    ALL("全部"),
+    FREE("免费"),
+    PAID("付费"),
+}
+
+data class DownloadTaskState(
+    val appName: String,
+    val packageName: String,
+    val region: StoreRegion,
+    val phaseLabel: String,
+    val receivedBytes: Long = 0L,
+    val totalBytes: Long? = null,
+    val isActive: Boolean = true,
+) {
+    val fraction: Float?
+        get() = totalBytes?.takeIf { it > 0L }?.let { (receivedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+}
+
+data class StatusBanner(
+    val message: String,
+    val isError: Boolean = false,
+)
+
+class SpatialStoreController(context: Context) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val catalogWorker = Executors.newSingleThreadExecutor()
+    private val authWorker = Executors.newSingleThreadExecutor()
+    private val downloadWorker = Executors.newSingleThreadExecutor()
+    private val updateWorker = Executors.newSingleThreadExecutor()
+
+    private val prefs = appContext.getSharedPreferences("spatial_store_prefs", Context.MODE_PRIVATE)
+    private val client = DualRegionClient()
+    private val accountStore = DualAccountStore(appContext)
+    private val trackedApps = TrackedAppsStore(appContext)
+    private val scanner = LocalAppScanner(appContext, trackedApps)
+    private val updateChecker = CrossRegionUpdateChecker(client)
+    val imageLoader = StoreImageLoader(appContext)
+
+    private val installer = SpatialInstaller(
+        context = appContext,
+        onInstalled = { pkg ->
+            postMain {
+                downloadTask = null
+                refreshInstalledSnapshot()
+                if (selectedDetail?.packageName == pkg) {
+                    selectedDetailInstalled = scanner.readInstalled(pkg)
+                }
+                showBanner("安装成功：$pkg", isError = false)
+            }
+        },
+        onStatus = { text, isErr ->
+            postMain {
+                if (isErr || text == "已取消安装") downloadTask = null
+                showBanner(text, isError = isErr)
+            }
+        },
+    )
+
+    // Navigation & region/device settings
+    var activeDestination by mutableStateOf(NavDestination.DISCOVER)
+        private set
+    var activeRegion by mutableStateOf(StoreRegion.fromWireName(prefs.getString("region", StoreRegion.CN.wireName)))
+        private set
+    var activeDevice by mutableStateOf(
+        prefs.getString("device", null)?.let { PicoDevice.fromCode(it) } ?: PicoDevice.detectCurrent(),
+    )
+        private set
+
+    // Simultaneous dual-region accounts
+    var cnAccount by mutableStateOf<SignedInAccount?>(null)
+        private set
+    var globalAccount by mutableStateOf<SignedInAccount?>(null)
+        private set
+
+    // Auth modal / form state
+    var loginDialogRegion by mutableStateOf<StoreRegion?>(null)
+        private set
+    var authBusy by mutableStateOf(false)
+        private set
+    var cnSmsTicket by mutableStateOf<CnSmsTicket?>(null)
+        private set
+    var cnRiskControlHint by mutableStateOf<String?>(null)
+        private set
+    var globalCodeSent by mutableStateOf(false)
+        private set
+
+    // Catalog & search state
+    var searchQuery by mutableStateOf("")
+    var submittedSearch by mutableStateOf("")
+        private set
+    var priceFilter by mutableStateOf(PriceFilter.ALL)
+        private set
+    var catalogLoading by mutableStateOf(false)
+        private set
+    var catalogApps by mutableStateOf<List<StoreAppSummary>>(emptyList())
+        private set
+    var catalogPage by mutableStateOf(1)
+        private set
+    var catalogHasMore by mutableStateOf(false)
+        private set
+    var catalogRevision by mutableStateOf(0)
+        private set
+    var catalogError by mutableStateOf<String?>(null)
+        private set
+
+    // Favorites (keyed by "region:itemId")
+    var favoriteKeys by mutableStateOf<Set<String>>(emptySet())
+        private set
+    private val favoriteCache = linkedMapOf<String, StoreAppSummary>()
+
+    // Detail state
+    var selectedDetail by mutableStateOf<PublicItem?>(null)
+        private set
+    var detailLoading by mutableStateOf(false)
+        private set
+    var selectedDetailInstalled by mutableStateOf<InstalledAppInfo?>(null)
+        private set
+
+    // Installed apps & cross-region updates
+    var installedByPackage by mutableStateOf<Map<String, InstalledAppInfo>>(emptyMap())
+        private set
+    var availableUpdates by mutableStateOf<List<AppUpdateCandidate>>(emptyList())
+        private set
+    var upToDateApps by mutableStateOf<List<AppUpdateCandidate>>(emptyList())
+        private set
+    var unmatchedInstalledApps by mutableStateOf<List<InstalledAppInfo>>(emptyList())
+        private set
+    var checkingUpdates by mutableStateOf(false)
+        private set
+    var updateScanProgress by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+    var hasScannedUpdates by mutableStateOf(false)
+        private set
+
+    // Download & install state
+    var downloadTask by mutableStateOf<DownloadTaskState?>(null)
+        private set
+    var showInstallPermissionDialog by mutableStateOf(false)
+        private set
+    var statusBanner by mutableStateOf<StatusBanner?>(null)
+        private set
+
+    // Cache per (region, device) to make region switching instantaneous
+    private val regionCatalogCache = mutableMapOf<Pair<StoreRegion, PicoDevice>, Pair<List<StoreAppSummary>, Boolean>>()
+    private val seedGlobalCatalog: List<StoreAppSummary> = loadGlobalSeeds()
+
+    init {
+        restoreSessions()
+        restoreFavorites()
+        refreshInstalledSnapshot()
+        loadActiveRegionCatalog(forceRefresh = false)
+    }
+
+    private fun postMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
+    }
+
+    fun showBanner(message: String, isError: Boolean = false) {
+        statusBanner = StatusBanner(message, isError)
+    }
+
+    fun dismissBanner() {
+        statusBanner = null
+    }
+
+    fun accountFor(region: StoreRegion): SignedInAccount? =
+        if (region == StoreRegion.CN) cnAccount else globalAccount
+
+    fun currentConfig(region: StoreRegion = activeRegion): StoreConfig =
+        StoreConfig.forRegion(region, activeDevice)
+
+    fun navigateTo(destination: NavDestination) {
+        activeDestination = destination
+        if (destination != NavDestination.DISCOVER) {
+            selectedDetail = null
+        }
+        if (destination == NavDestination.UPDATES && !hasScannedUpdates && !checkingUpdates) {
+            scanLocalAndCheckUpdates()
+        }
+    }
+
+    fun switchRegion(region: StoreRegion) {
+        if (activeRegion == region) return
+        activeRegion = region
+        prefs.edit().putString("region", region.wireName).apply()
+        selectedDetail = null
+        submittedSearch = ""
+        searchQuery = ""
+        loadActiveRegionCatalog(forceRefresh = false)
+    }
+
+    fun selectDevice(device: PicoDevice) {
+        if (activeDevice == device) return
+        activeDevice = device
+        prefs.edit().putString("device", device.code).apply()
+        selectedDetail = null
+        loadActiveRegionCatalog(forceRefresh = true)
+    }
+
+    fun selectPriceFilter(filter: PriceFilter) {
+        priceFilter = filter
+    }
+
+    fun visibleCatalogApps(): List<StoreAppSummary> = catalogApps.filter { app ->
+        when (priceFilter) {
+            PriceFilter.ALL -> true
+            PriceFilter.FREE -> app.isFree
+            PriceFilter.PAID -> !app.isFree
+        }
+    }
+
+    fun favoriteAppsList(): List<StoreAppSummary> =
+        favoriteKeys.mapNotNull { key -> favoriteCache[key] }
+
+    fun favoriteKey(region: StoreRegion, itemId: String): String = "${region.wireName}:$itemId"
+
+    fun isFavorite(region: StoreRegion, itemId: String): Boolean =
+        favoriteKey(region, itemId) in favoriteKeys
+
+    fun toggleFavorite(summary: StoreAppSummary) {
+        val key = favoriteKey(summary.region, summary.itemId)
+        val next = if (key in favoriteKeys) {
+            favoriteCache.remove(key)
+            favoriteKeys - key
+        } else {
+            favoriteCache[key] = summary
+            favoriteKeys + key
+        }
+        favoriteKeys = next
+        persistFavorites()
+    }
+
+    fun toggleFavorite(detail: PublicItem) {
+        toggleFavorite(
+            StoreAppSummary(
+                itemId = detail.itemId,
+                packageName = detail.packageName,
+                name = detail.name,
+                versionCode = detail.versionCode,
+                appVersion = detail.appVersion,
+                price = detail.price,
+                currency = detail.currency,
+                iconUrl = detail.iconUrl,
+                coverUrl = detail.coverUrl,
+                summary = detail.summary,
+                publisher = detail.publisher,
+                genres = detail.genres,
+                score = detail.score,
+                region = detail.region,
+            ),
+        )
+    }
+
+    fun loadActiveRegionCatalog(forceRefresh: Boolean = false) {
+        val region = activeRegion
+        val device = activeDevice
+        val cacheKey = region to device
+        if (!forceRefresh) {
+            regionCatalogCache[cacheKey]?.let { (cached, hasMore) ->
+                catalogApps = cached
+                catalogHasMore = hasMore
+                catalogPage = 1
+                catalogError = null
+                catalogLoading = false
+                return
+            }
+        }
+        val seeds = seedsFor(region, device)
+        if (catalogApps.isEmpty() || catalogApps.firstOrNull()?.region != region) {
+            catalogApps = seeds
+        }
+        catalogLoading = true
+        catalogError = null
+        catalogPage = 1
+        catalogWorker.execute {
+            val result = runCatching { client.browseCatalog(StoreConfig.forRegion(region, device), page = 1, size = 36) }
+            postMain {
+                if (activeRegion != region || activeDevice != device) return@postMain
+                catalogLoading = false
+                result.onSuccess { page ->
+                    val merged = if (page.items.isNotEmpty()) page.items else seeds
+                    regionCatalogCache[cacheKey] = merged to page.hasMore
+                    catalogApps = merged
+                    catalogHasMore = page.hasMore
+                    catalogRevision++
+                    catalogError = null
+                    refreshInstalledSnapshot()
+                }.onFailure { err ->
+                    catalogError = err.message ?: "商店列表加载失败"
+                    if (catalogApps.isEmpty()) catalogApps = seeds
+                }
+            }
+        }
+    }
+
+    fun loadMoreCatalog() {
+        if (catalogLoading || !catalogHasMore) return
+        val region = activeRegion
+        val device = activeDevice
+        val nextPage = catalogPage + 1
+        val query = submittedSearch
+        catalogLoading = true
+        catalogWorker.execute {
+            val result = runCatching {
+                val cfg = StoreConfig.forRegion(region, device)
+                if (query.isBlank()) {
+                    val page = client.browseCatalog(cfg, page = nextPage, size = 36)
+                    page.items to page.hasMore
+                } else {
+                    val page = client.search(query, cfg, nextId = nextPage)
+                    page.items to (page.nextId != null)
+                }
+            }
+            postMain {
+                if (activeRegion != region || activeDevice != device || submittedSearch != query) return@postMain
+                catalogLoading = false
+                result.onSuccess { (items, hasMore) ->
+                    catalogApps = mergeUnique(catalogApps, items)
+                    catalogPage = nextPage
+                    catalogHasMore = hasMore
+                }.onFailure { err ->
+                    showBanner(err.message ?: "加载更多失败", isError = true)
+                }
+            }
+        }
+    }
+
+    fun submitSearch(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        searchQuery = trimmed
+        submittedSearch = trimmed
+        selectedDetail = null
+        if (trimmed.isEmpty()) {
+            loadActiveRegionCatalog(forceRefresh = false)
+            return
+        }
+        val region = activeRegion
+        val device = activeDevice
+        catalogLoading = true
+        catalogError = null
+        catalogWorker.execute {
+            val result = runCatching { client.search(trimmed, StoreConfig.forRegion(region, device), nextId = 1) }
+            postMain {
+                if (activeRegion != region || activeDevice != device) return@postMain
+                catalogLoading = false
+                result.onSuccess { page ->
+                    catalogApps = page.items
+                    catalogPage = 1
+                    catalogHasMore = page.nextId != null
+                    catalogError = null
+                }.onFailure { err ->
+                    catalogError = err.message ?: "搜索失败"
+                }
+            }
+        }
+    }
+
+    fun openDetail(target: StoreTarget, region: StoreRegion = activeRegion) {
+        activeDestination = NavDestination.DISCOVER
+        detailLoading = true
+        selectedDetailInstalled = scanner.readInstalled(target.packageName)
+        val device = activeDevice
+        val auth = accountFor(region)?.auth
+        catalogWorker.execute {
+            val result = runCatching {
+                client.item(target, StoreConfig.forRegion(region, device), auth)
+            }
+            postMain {
+                detailLoading = false
+                result.onSuccess { detail ->
+                    selectedDetail = detail
+                    selectedDetailInstalled = scanner.readInstalled(detail.packageName)
+                }.onFailure { err ->
+                    showBanner("加载应用详情失败：${err.message ?: "网络异常"}", isError = true)
+                }
+            }
+        }
+    }
+
+    fun openDetailFromCandidate(candidate: AppUpdateCandidate) {
+        activeDestination = NavDestination.DISCOVER
+        selectedDetail = candidate.remote
+        selectedDetailInstalled = candidate.installed
+        openDetail(candidate.remote.target, candidate.region)
+    }
+
+    fun closeDetail() {
+        selectedDetail = null
+    }
+
+    fun refreshSelectedDetail() {
+        val detail = selectedDetail ?: return
+        openDetail(detail.target, detail.region)
+    }
+
+    // ---- Dual-Region Authentication ----
+
+    fun openLoginDialog(region: StoreRegion) {
+        cnRiskControlHint = null
+        loginDialogRegion = region
+    }
+
+    fun dismissLoginDialog() {
+        loginDialogRegion = null
+    }
+
+    fun sendGlobalEmailCode(email: String) {
+        if (authBusy) return
+        authBusy = true
+        authWorker.execute {
+            val result = runCatching { client.sendGlobalEmailCode(email, currentConfig(StoreRegion.GLOBAL)) }
+            postMain {
+                authBusy = false
+                result.onSuccess {
+                    globalCodeSent = true
+                    showBanner("全球区验证码已发送至 $email，请查收邮件", isError = false)
+                }.onFailure { err ->
+                    showBanner(err.message ?: "全球区验证码发送失败", isError = true)
+                }
+            }
+        }
+    }
+
+    fun loginGlobalEmail(email: String, code: String) {
+        if (authBusy) return
+        authBusy = true
+        authWorker.execute {
+            val result = runCatching {
+                val cfg = currentConfig(StoreRegion.GLOBAL)
+                val auth = client.loginGlobalEmail(email, code, cfg)
+                val account = SignedInAccount(
+                    region = StoreRegion.GLOBAL,
+                    auth = auth,
+                    displayLabel = email.trim(),
+                    loginMethod = LoginMethod.EMAIL_OTP,
+                )
+                accountStore.save(account)
+                account
+            }
+            postMain {
+                authBusy = false
+                result.onSuccess { account ->
+                    globalAccount = account
+                    globalCodeSent = false
+                    loginDialogRegion = null
+                    showBanner("全球区账号已登录：${account.displayLabel}", isError = false)
+                    refreshSelectedDetail()
+                }.onFailure { err ->
+                    showBanner(err.message ?: "全球区登录失败", isError = true)
+                }
+            }
+        }
+    }
+
+    fun sendCnSmsCode(countryCode: String, mobile: String) {
+        if (authBusy) return
+        authBusy = true
+        cnRiskControlHint = null
+        authWorker.execute {
+            val result = runCatching { client.sendCnSmsCode(countryCode, mobile, currentConfig(StoreRegion.CN)) }
+            postMain {
+                authBusy = false
+                result.onSuccess { ticket ->
+                    cnSmsTicket = ticket
+                    showBanner("国区短信验证码已发送至 +$countryCode $mobile", isError = false)
+                }.onFailure { err ->
+                    if (err is RiskControlException) {
+                        cnRiskControlHint = err.message
+                    }
+                    showBanner(err.message ?: "国区短信发送失败", isError = true)
+                }
+            }
+        }
+    }
+
+    fun loginCnSms(countryCode: String, mobile: String, code: String) {
+        if (authBusy) return
+        val ticket = cnSmsTicket
+        if (ticket == null) {
+            showBanner("请先获取短信验证码，或直接使用官方网页登录", isError = true)
+            return
+        }
+        authBusy = true
+        cnRiskControlHint = null
+        authWorker.execute {
+            val result = runCatching {
+                val cfg = currentConfig(StoreRegion.CN)
+                val auth = client.loginCnSms(countryCode, mobile, code, ticket, cfg)
+                val account = SignedInAccount(
+                    region = StoreRegion.CN,
+                    auth = auth,
+                    displayLabel = "+${countryCode.trim()} ${mobile.trim()}",
+                    loginMethod = LoginMethod.SMS_OTP,
+                )
+                accountStore.save(account)
+                account
+            }
+            postMain {
+                authBusy = false
+                result.onSuccess { account ->
+                    cnAccount = account
+                    cnSmsTicket = null
+                    loginDialogRegion = null
+                    showBanner("国区账号已登录：${account.displayLabel}", isError = false)
+                    refreshSelectedDetail()
+                }.onFailure { err ->
+                    if (err is RiskControlException) {
+                        cnRiskControlHint = err.message
+                    }
+                    showBanner(err.message ?: "国区短信登录失败", isError = true)
+                }
+            }
+        }
+    }
+
+    fun launchWebSsoLogin(region: StoreRegion) {
+        loginDialogRegion = null
+        val intent = SsoWebLoginActivity.createIntent(appContext, region)
+        runCatching { appContext.startActivity(intent) }.onFailure { err ->
+            showBanner("无法打开官方登录窗口：${err.message}", isError = true)
+        }
+    }
+
+    fun completeWebSsoLogin(region: StoreRegion, auth: PicoAuth, displayLabel: String) {
+        authWorker.execute {
+            val account = SignedInAccount(
+                region = region,
+                auth = auth,
+                displayLabel = displayLabel,
+                loginMethod = LoginMethod.OFFICIAL_WEB_SSO,
+            )
+            runCatching { accountStore.save(account) }
+            postMain {
+                if (region == StoreRegion.CN) {
+                    cnAccount = account
+                    cnRiskControlHint = null
+                    cnSmsTicket = null
+                } else {
+                    globalAccount = account
+                }
+                showBanner("${region.labelZh}已通过官方网页登录：$displayLabel", isError = false)
+                refreshSelectedDetail()
+            }
+        }
+    }
+
+    fun verifyRegionAccount(region: StoreRegion) {
+        val account = accountFor(region) ?: return
+        if (authBusy) return
+        authBusy = true
+        authWorker.execute {
+            val result = runCatching { client.verifyAccount(account.auth, currentConfig(region)) }
+            postMain {
+                authBusy = false
+                result.onSuccess { info ->
+                    val updated = account.copy(
+                        auth = account.auth.copy(uid = info.uid),
+                        displayLabel = info.displayName.ifBlank { account.displayLabel },
+                    )
+                    if (region == StoreRegion.CN) cnAccount = updated else globalAccount = updated
+                    runCatching { accountStore.save(updated) }
+                    showBanner("${region.shortLabel} 会话有效（UID ${info.uid}）", isError = false)
+                }.onFailure { err ->
+                    showBanner("${region.shortLabel} 会话已失效：${err.message ?: "请重新登录"}", isError = true)
+                }
+            }
+        }
+    }
+
+    fun logout(region: StoreRegion) {
+        authWorker.execute {
+            runCatching { accountStore.clear(region) }
+            postMain {
+                if (region == StoreRegion.CN) {
+                    cnAccount = null
+                    cnSmsTicket = null
+                    cnRiskControlHint = null
+                } else {
+                    globalAccount = null
+                    globalCodeSent = false
+                }
+                showBanner("已退出${region.labelZh}账号", isError = false)
+                refreshSelectedDetail()
+            }
+        }
+    }
+
+    // ---- Download, Install & Launch ----
+
+    fun downloadAndInstall(detail: PublicItem) {
+        val account = accountFor(detail.region)
+        if (account == null) {
+            showBanner("请先登录${detail.region.labelZh}账号后再下载安装", isError = false)
+            openLoginDialog(detail.region)
+            return
+        }
+        if (!installer.canInstallPackages()) {
+            showInstallPermissionDialog = true
+            return
+        }
+        if (downloadTask?.isActive == true) {
+            showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
+            return
+        }
+        if (!detail.isOwned && !detail.isFree) {
+            openWebStorePurchase(detail)
+            showBanner("已打开${detail.region.shortLabel}网页商店，完成付款并返回后将自动刷新购买状态", isError = false)
+            return
+        }
+
+        val config = currentConfig(detail.region)
+        downloadTask = DownloadTaskState(
+            appName = detail.name,
+            packageName = detail.packageName,
+            region = detail.region,
+            phaseLabel = "正在校验应用权益与下载地址...",
+        )
+        downloadWorker.execute {
+            try {
+                val info = client.entitledDownloadInfo(detail.target, account.auth, config)
+                postMain {
+                    downloadTask = DownloadTaskState(
+                        appName = detail.name,
+                        packageName = detail.packageName,
+                        region = detail.region,
+                        phaseLabel = "正在下载 APK...",
+                        receivedBytes = 0L,
+                        totalBytes = info.size,
+                    )
+                }
+                val apkFile = installer.downloadVerifiedApk(info) { received, total ->
+                    postMain {
+                        downloadTask = downloadTask?.copy(
+                            phaseLabel = "正在下载并校验安装包完整性...",
+                            receivedBytes = received,
+                            totalBytes = total ?: info.size,
+                        )
+                    }
+                }
+                trackedApps.remember(detail.target, detail.region)
+                val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
+                postMain {
+                    downloadTask = downloadTask?.copy(
+                        phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
+                        receivedBytes = finalSize,
+                        totalBytes = finalSize,
+                    )
+                }
+                installer.installApk(apkFile, detail.packageName)
+            } catch (error: Exception) {
+                postMain {
+                    downloadTask = null
+                    showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
+                }
+            }
+        }
+    }
+
+    fun dismissInstallPermissionDialog() {
+        showInstallPermissionDialog = false
+    }
+
+    fun openInstallPermissionSettings() {
+        showInstallPermissionDialog = false
+        installer.openInstallPermissionSettings()
+    }
+
+    fun openWebStorePurchase(detail: PublicItem) {
+        val intent = StoreWebPurchaseActivity.createIntent(
+            context = appContext,
+            url = detail.officialUrl,
+            region = detail.region,
+            target = detail.target,
+        )
+        runCatching { appContext.startActivity(intent) }.onFailure {
+            openInSystemBrowser(detail.officialUrl)
+        }
+    }
+
+    fun openInSystemBrowser(url: String) {
+        if (!StoreWebPurchaseActivity.openUrlInBrowserOnly(appContext, url)) {
+            showBanner("未找到可用的系统浏览器", isError = true)
+        }
+    }
+
+    fun onPurchaseWindowClosed(target: StoreTarget, region: StoreRegion) {
+        val auth = accountFor(region)?.auth
+        val config = currentConfig(region)
+        catalogWorker.execute {
+            val refreshed = runCatching { client.item(target, config, auth) }.getOrNull() ?: return@execute
+            postMain {
+                if (selectedDetail?.itemId == target.itemId) {
+                    selectedDetail = refreshed
+                    selectedDetailInstalled = scanner.readInstalled(refreshed.packageName)
+                }
+                if (auth != null) {
+                    if (refreshed.isOwned) {
+                        showBanner("已确认「${refreshed.name}」购买成功，现在可以直接点击「获取并安装」", isError = false)
+                    } else if (!refreshed.isFree) {
+                        showBanner("暂未检测到「${refreshed.name}」已入库，如刚完成支付可稍后点右上角刷新", isError = false)
+                    }
+                }
+            }
+        }
+    }
+
+    fun openInstalledApp(packageName: String) {
+        if (!scanner.openApp(packageName)) {
+            showBanner("未能启动应用 $packageName", isError = true)
+        }
+    }
+
+    // ---- Local Installed App Scan & Cross-Region Update Detection ----
+
+    fun refreshInstalledSnapshot() {
+        val extra = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
+        val scanned = scanner.scanCandidateApps(extraKnownPackages = extra)
+        installedByPackage = scanned.associateBy { it.packageName }
+    }
+
+    fun scanLocalAndCheckUpdates() {
+        if (checkingUpdates) return
+        checkingUpdates = true
+        updateScanProgress = 0 to 0
+        val device = activeDevice
+        val currentRegion = activeRegion
+        val cnAuth = cnAccount?.auth
+        val globalAuth = globalAccount?.auth
+        val extraKnown = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
+
+        updateWorker.execute {
+            val installed = scanner.scanCandidateApps(extraKnownPackages = extraKnown)
+            postMain {
+                installedByPackage = installed.associateBy { it.packageName }
+                updateScanProgress = 0 to installed.size
+            }
+            val summary = updateChecker.scanUpdates(
+                installedApps = installed,
+                device = device,
+                activeRegion = currentRegion,
+                cnAuth = cnAuth,
+                globalAuth = globalAuth,
+            ) { checked, total ->
+                postMain { updateScanProgress = checked to total }
+            }
+            postMain {
+                checkingUpdates = false
+                hasScannedUpdates = true
+                updateScanProgress = null
+                availableUpdates = summary.updates
+                upToDateApps = summary.upToDate
+                unmatchedInstalledApps = summary.unmatchedInstalled
+                val msg = when {
+                    summary.updates.isNotEmpty() -> "扫描完成：发现 ${summary.updates.size} 个本地应用有新版本可更新"
+                    summary.totalScanned == 0 -> "未发现可检测的第三方已安装应用"
+                    else -> "已扫描 ${summary.totalScanned} 个本机应用，匹配商店的 ${summary.upToDate.size} 个应用均为最新版本"
+                }
+                showBanner(msg, isError = false)
+            }
+        }
+    }
+
+    // ---- Persistence & Seed Helpers ----
+
+    private fun restoreSessions() {
+        runCatching { cnAccount = accountStore.load(StoreRegion.CN) }
+        runCatching { globalAccount = accountStore.load(StoreRegion.GLOBAL) }
+    }
+
+    private fun restoreFavorites() {
+        val keys = prefs.getStringSet("favorite_keys", emptySet()).orEmpty()
+        favoriteKeys = keys
+        val rawJson = prefs.getString("favorite_items_json", null) ?: return
+        runCatching {
+            val arr = JSONArray(rawJson)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val region = StoreRegion.fromWireName(obj.optString("region"))
+                val itemId = obj.optString("itemId")
+                val pkg = obj.optString("packageName")
+                if (itemId.isNotBlank() && pkg.isNotBlank()) {
+                    val summary = StoreAppSummary(
+                        itemId = itemId,
+                        packageName = pkg,
+                        name = obj.optString("name", pkg),
+                        versionCode = obj.optLong("versionCode", 0L),
+                        appVersion = obj.optString("appVersion"),
+                        price = obj.optString("price"),
+                        currency = obj.optString("currency"),
+                        iconUrl = obj.optString("iconUrl").ifBlank { null },
+                        coverUrl = obj.optString("coverUrl").ifBlank { null },
+                        publisher = obj.optString("publisher"),
+                        region = region,
+                    )
+                    favoriteCache[favoriteKey(region, itemId)] = summary
+                }
+            }
+        }
+    }
+
+    private fun persistFavorites() {
+        val arr = JSONArray()
+        favoriteCache.values.forEach { item ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("region", item.region.wireName)
+                    .put("itemId", item.itemId)
+                    .put("packageName", item.packageName)
+                    .put("name", item.name)
+                    .put("versionCode", item.versionCode)
+                    .put("appVersion", item.appVersion)
+                    .put("price", item.price)
+                    .put("currency", item.currency)
+                    .put("iconUrl", item.iconUrl.orEmpty())
+                    .put("coverUrl", item.coverUrl.orEmpty())
+                    .put("publisher", item.publisher),
+            )
+        }
+        prefs.edit()
+            .putStringSet("favorite_keys", favoriteKeys)
+            .putString("favorite_items_json", arr.toString())
+            .apply()
+    }
+
+    private fun loadGlobalSeeds(): List<StoreAppSummary> = runCatching {
+        val text = appContext.assets.open("catalog.json").bufferedReader().use { it.readText() }
+        val arr = JSONArray(text)
+        (0 until arr.length()).map { idx ->
+            val obj = arr.getJSONObject(idx)
+            StoreAppSummary(
+                itemId = obj.getString("itemId"),
+                packageName = obj.getString("packageName"),
+                name = obj.getString("name"),
+                versionCode = 0L,
+                price = "0",
+                region = StoreRegion.GLOBAL,
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun seedsFor(region: StoreRegion, device: PicoDevice): List<StoreAppSummary> =
+        if (region == StoreRegion.GLOBAL) {
+            seedGlobalCatalog
+        } else {
+            val videoApp = if (device == PicoDevice.SPACE_PRO) {
+                StoreAppSummary(
+                    itemId = "7633313726493491206",
+                    packageName = "com.ss.android.picotv",
+                    name = "PICO TV",
+                    versionCode = 0L,
+                    price = "0",
+                    iconUrl = "https://static.appstore.picovr.com/developer-platform/submission/assets/icon/2026-05-18/b0e6ed59346e7fab9a653d99eb90ecd7.png",
+                    summary = "PICO Space Pro 上的视频入口，聚合影视、音乐和直播内容。",
+                    region = StoreRegion.CN,
+                )
+            } else {
+                StoreAppSummary(
+                    itemId = "3159",
+                    packageName = "com.ss.android.ttvr",
+                    name = "PICO 视频",
+                    versionCode = 0L,
+                    price = "0",
+                    coverUrl = "https://static.appstore.picovr.com/developer-platform/submission/assets/cover_art/square/2024-05-13/7fcdacf67faa451b92b6d744486976ad.png",
+                    summary = "在 PICO 头显里看电影、剧集和全景视频。",
+                    region = StoreRegion.CN,
+                )
+            }
+            listOf(
+                StoreAppSummary(
+                    itemId = "7677488165888163845",
+                    packageName = "com.JigSpace.JigViewer",
+                    name = "JigSpace",
+                    versionCode = 0L,
+                    price = "0",
+                    iconUrl = "https://static.appstore.picovr.com/developer-platform/submission/assets/icon/2026-08-26/aaacc47e1eba5063844798ebbc7dd22d.png",
+                    summary = "把 3D 模型和步骤说明放进空间里，适合演示、教学和产品讲解。",
+                    region = StoreRegion.CN,
+                ),
+                videoApp,
+                StoreAppSummary(
+                    itemId = "7699788148594950180",
+                    packageName = "cn.wps.moffice_eng",
+                    name = "WPS Office",
+                    versionCode = 0L,
+                    price = "0",
+                    iconUrl = "https://static.appstore.picovr.com/developer-platform/submission/assets/icon/2026-10-27/1b4d99faa96a6e54221262b7307bec50.jpeg",
+                    summary = "在空间里查看、编辑文档，做演示和扫描，把办公桌带进 VR。",
+                    region = StoreRegion.CN,
+                ),
+            )
+        }
+
+    private fun mergeUnique(primary: List<StoreAppSummary>, secondary: List<StoreAppSummary>): List<StoreAppSummary> {
+        val map = linkedMapOf<String, StoreAppSummary>()
+        primary.forEach { map.putIfAbsent(it.itemId, it) }
+        secondary.forEach { map.putIfAbsent(it.itemId, it) }
+        return map.values.toList()
+    }
+
+    fun close() {
+        installer.close()
+        imageLoader.close()
+        catalogWorker.shutdownNow()
+        authWorker.shutdownNow()
+        downloadWorker.shutdownNow()
+        updateWorker.shutdownNow()
+    }
+}

@@ -1,0 +1,385 @@
+package dev.nkanf.picostore.spatial.data
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.ContextCompat
+import dev.nkanf.picostore.spatial.sdk.DownloadInfo
+import java.io.DataInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+internal class ApkDownloadException(
+    val code: String,
+    userMessage: String,
+    cause: Throwable? = null,
+) : IllegalStateException(userMessage, cause)
+
+internal object ApkArchiveValidator {
+    private const val MAX_MANIFEST_BYTES = 4 * 1024 * 1024L
+
+    fun requireReadableApk(file: File) {
+        if (!file.isFile || file.length() <= 0L) {
+            throw ApkDownloadException("apk_invalid", "下载的安装包无效或为空，请重试")
+        }
+        try {
+            ZipFile(file).use { zip ->
+                val manifest = zip.getEntry("AndroidManifest.xml")
+                    ?: throw ApkDownloadException("apk_invalid", "安装包缺少 AndroidManifest.xml，文件可能已损坏")
+                if (manifest.size !in 1L..MAX_MANIFEST_BYTES) {
+                    throw ApkDownloadException("apk_invalid", "安装包清单大小异常，文件可能已损坏")
+                }
+                val expectedBytes = manifest.size.toInt()
+                val buffer = ByteArray(expectedBytes)
+                DataInputStream(zip.getInputStream(manifest)).use { stream ->
+                    stream.readFully(buffer)
+                    if (stream.read() != -1) {
+                        throw ApkDownloadException("apk_invalid", "安装包清单读取异常，文件可能已损坏")
+                    }
+                }
+            }
+        } catch (error: ApkDownloadException) {
+            throw error
+        } catch (error: Exception) {
+            throw ApkDownloadException("apk_invalid", "下载的安装包结构不完整或已损坏，请重试", error)
+        }
+    }
+}
+
+internal class ApkDownloadEngine(
+    private val directory: File,
+    private val openConnection: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+    private val availableBytes: (File) -> Long = { it.usableSpace },
+    private val pauseMs: (Long) -> Unit = { Thread.sleep(it) },
+    private val onDiagnostic: (String, Map<String, String>) -> Unit = { _, _ -> },
+) {
+    fun download(
+        info: DownloadInfo,
+        onProgress: (receivedBytes: Long, totalBytes: Long?) -> Unit,
+    ): File = synchronized(downloadLock) { downloadLocked(info, onProgress) }
+
+    private fun downloadLocked(
+        info: DownloadInfo,
+        onProgress: (receivedBytes: Long, totalBytes: Long?) -> Unit,
+    ): File {
+        require(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+").matches(info.packageName)) { "无效的应用包名" }
+        require(info.versionCode > 0L && info.size > 0L && Regex("[a-fA-F0-9]{32}").matches(info.md5)) {
+            "下载地址元数据不完整"
+        }
+        require(info.url.startsWith("https://")) { "仅支持 HTTPS 下载链接" }
+
+        if (!directory.isDirectory && !directory.mkdirs()) {
+            throw ApkDownloadException("apk_storage", "无法创建安装包缓存目录，请检查存储权限")
+        }
+
+        val normalizedMd5 = info.md5.lowercase()
+        val finalFile = File(directory, "${info.packageName}-${info.versionCode}-$normalizedMd5.apk")
+        if (finalFile.isFile && matchesMetadata(finalFile, info)) {
+            try {
+                ApkArchiveValidator.requireReadableApk(finalFile)
+                onProgress(finalFile.length(), finalFile.length())
+                return finalFile
+            } catch (_: ApkDownloadException) {
+                // Keep existing file untouched until replacement succeeds.
+            }
+        }
+
+        val partialFile = File(directory, "${finalFile.name}.part")
+        var lastError: Exception? = null
+        repeat(MAX_ATTEMPTS) { attempt ->
+            try {
+                onDiagnostic("download_attempt", mapOf("attempt" to (attempt + 1).toString()))
+                if (Thread.currentThread().isInterrupted) {
+                    throw ApkDownloadException("apk_cancelled", "下载已取消")
+                }
+
+                val digest = MessageDigest.getInstance("MD5")
+                var received = 0L
+                var expectedContentLength = -1L
+
+                val conn = openConnection(info.url)
+                try {
+                    conn.connectTimeout = 60_000
+                    conn.readTimeout = 60_000
+                    conn.setRequestProperty("Accept-Encoding", "identity")
+                    val statusCode = conn.responseCode
+                    onDiagnostic("cdn_response", mapOf("httpStatus" to statusCode.toString()))
+                    if (statusCode != HttpURLConnection.HTTP_OK) {
+                        throw ApkDownloadException("apk_network", "下载服务器返回 HTTP $statusCode，请稍后重试")
+                    }
+
+                    expectedContentLength = conn.contentLengthLong
+                    val requiredSpace = expectedContentLength.takeIf { it > 0L } ?: info.size
+                    if (requiredSpace > 0L && availableBytes(directory) < requiredSpace) {
+                        throw ApkDownloadException("apk_space", "设备可用存储空间不足，请清理空间后重试")
+                    }
+
+                    val totalForProgress = expectedContentLength.takeIf { it > 0L } ?: info.size
+                    onProgress(0L, totalForProgress)
+
+                    val destination = try {
+                        FileOutputStream(partialFile)
+                    } catch (error: IOException) {
+                        throw ApkDownloadException("apk_storage", "无法写入本地安装包缓存，请检查存储空间", error)
+                    }
+
+                    destination.use { output ->
+                        conn.inputStream.use { input ->
+                            val buffer = ByteArray(65_536)
+                            var lastEmit = 0L
+                            while (true) {
+                                if (Thread.currentThread().isInterrupted) {
+                                    throw ApkDownloadException("apk_cancelled", "下载已取消")
+                                }
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                try {
+                                    output.write(buffer, 0, count)
+                                } catch (error: IOException) {
+                                    throw ApkDownloadException("apk_storage", "写入安装包失败，请检查设备存储空间", error)
+                                }
+                                digest.update(buffer, 0, count)
+                                received += count
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 120L || received == totalForProgress) {
+                                    lastEmit = now
+                                    onProgress(received, totalForProgress)
+                                }
+                            }
+                        }
+                        try {
+                            output.fd.sync()
+                        } catch (error: IOException) {
+                            throw ApkDownloadException("apk_storage", "同步安装包到存储失败", error)
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+
+                if (expectedContentLength > 0L && received != expectedContentLength) {
+                    throw ApkDownloadException(
+                        "apk_transfer",
+                        "下载连接中断（已接收 $received / $expectedContentLength 字节），正在重试",
+                    )
+                }
+
+                ApkArchiveValidator.requireReadableApk(partialFile)
+
+                val actualMd5 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val metadataMismatch = received != info.size || !actualMd5.equals(info.md5, ignoreCase = true)
+                onDiagnostic(
+                    if (metadataMismatch) "metadata_difference" else "download_complete",
+                    mapOf(
+                        "expectedSize" to info.size.toString(),
+                        "actualSize" to received.toString(),
+                        "expectedMd5" to normalizedMd5,
+                        "actualMd5" to actualMd5,
+                    ),
+                )
+
+                try {
+                    moveAtomically(partialFile, finalFile)
+                } catch (error: IOException) {
+                    throw ApkDownloadException("apk_storage", "保存安装包失败，请检查存储空间", error)
+                }
+
+                cleanupSupersededApks(info.packageName, finalFile)
+                onProgress(received, received)
+                return finalFile
+            } catch (error: ApkDownloadException) {
+                lastError = error
+                if (error.code !in RETRYABLE_CODES || attempt == MAX_ATTEMPTS - 1) throw error
+                onDiagnostic("retrying_download", mapOf("reason" to error.code))
+                sleepOrCancel((attempt + 1) * 1_000L)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw ApkDownloadException("apk_cancelled", "下载已取消", error)
+            } catch (error: Exception) {
+                lastError = error
+                if (attempt < MAX_ATTEMPTS - 1) {
+                    onDiagnostic("retrying_download", mapOf("reason" to "apk_transfer"))
+                    sleepOrCancel((attempt + 1) * 1_000L)
+                }
+            } finally {
+                runCatching { if (partialFile.exists()) partialFile.delete() }
+            }
+        }
+        throw ApkDownloadException(
+            "apk_transfer",
+            "APK 下载失败：${lastError?.message ?: "网络连接中断，请重试"}",
+            lastError,
+        )
+    }
+
+    private fun sleepOrCancel(delayMs: Long) {
+        try {
+            pauseMs(delayMs)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw ApkDownloadException("apk_cancelled", "下载已取消", interrupted)
+        }
+    }
+
+    private fun moveAtomically(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun cleanupSupersededApks(packageName: String, keep: File) {
+        val pattern = Regex("${Regex.escape(packageName)}-[0-9]+-[a-f0-9]{8,32}\\.apk")
+        directory.listFiles()
+            ?.filter { it != keep && pattern.matches(it.name) }
+            ?.forEach { runCatching { it.delete() } }
+    }
+
+    private fun matchesMetadata(file: File, info: DownloadInfo): Boolean {
+        if (file.length() != info.size) return false
+        val digest = MessageDigest.getInstance("MD5")
+        file.inputStream().use { input ->
+            val buf = ByteArray(65_536)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return actual.equals(info.md5, ignoreCase = true)
+    }
+
+    private companion object {
+        private const val MAX_ATTEMPTS = 3
+        private val RETRYABLE_CODES = setOf("apk_network", "apk_transfer", "apk_invalid")
+        private val downloadLock = Any()
+    }
+}
+
+class SpatialInstaller(
+    private val context: Context,
+    private val onInstalled: (packageName: String) -> Unit,
+    private val onStatus: (String, Boolean) -> Unit,
+) {
+    private val action = "${context.packageName}.SPATIAL_INSTALL_RESULT"
+    private val downloadDir: File = File(
+        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+        "pico-store-apks",
+    )
+    private val engine = ApkDownloadEngine(
+        directory = downloadDir,
+        onDiagnostic = { event, fields ->
+            if (event == "metadata_difference" || event == "retrying_download") {
+                Log.w("SpatialInstaller", "$event: $fields")
+            }
+        },
+    )
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            val pkgName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME).orEmpty()
+            when (status) {
+                PackageInstaller.STATUS_SUCCESS -> {
+                    onStatus("安装完成", false)
+                    onInstalled(pkgName)
+                }
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                    confirmation?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (confirmation != null) {
+                        runCatching { ctx.startActivity(confirmation) }.onFailure {
+                            onStatus("无法拉起系统安装确认窗口，请在系统设置中允许安装未知应用", true)
+                        }
+                    } else {
+                        onStatus("系统未返回安装确认窗口", true)
+                    }
+                }
+                PackageInstaller.STATUS_FAILURE_ABORTED -> onStatus("已取消安装", false)
+                PackageInstaller.STATUS_FAILURE_STORAGE -> onStatus("设备存储空间不足，安装失败", true)
+                PackageInstaller.STATUS_FAILURE_CONFLICT -> onStatus("应用签名与本机已有版本冲突，需先卸载旧版本再安装", true)
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> onStatus("该安装包与当前头显设备不兼容", true)
+                PackageInstaller.STATUS_FAILURE_INVALID -> onStatus("安装包无效或已损坏", true)
+                else -> onStatus("安装失败（状态码 $status）", true)
+            }
+        }
+    }
+
+    init {
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    fun close() {
+        runCatching { context.unregisterReceiver(receiver) }
+    }
+
+    fun canInstallPackages(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun downloadVerifiedApk(
+        info: DownloadInfo,
+        onProgress: (receivedBytes: Long, totalBytes: Long?) -> Unit,
+    ): File = engine.download(info, onProgress)
+
+    fun installApk(apk: File, packageName: String) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setSize(apk.length())
+        }
+        val sessionId = installer.createSession(params)
+        val session = installer.openSession(sessionId)
+        try {
+            apk.inputStream().use { input ->
+                session.openWrite("base.apk", 0, apk.length()).use { output ->
+                    input.copyTo(output)
+                    session.fsync(output)
+                }
+            }
+            val callbackIntent = Intent(action)
+                .setPackage(context.packageName)
+                .putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, packageName)
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                sessionId,
+                callbackIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            session.commit(pendingIntent.intentSender)
+        } catch (error: Exception) {
+            session.abandon()
+            throw error
+        } finally {
+            session.close()
+        }
+    }
+}

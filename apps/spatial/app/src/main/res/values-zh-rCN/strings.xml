@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">PICO Store Lab</string>
+    <string name="sso_login_title">PICO 官方网页登录</string>
+    <string name="web_purchase_title">PICO 网页商店购买</string>
+</resources>
