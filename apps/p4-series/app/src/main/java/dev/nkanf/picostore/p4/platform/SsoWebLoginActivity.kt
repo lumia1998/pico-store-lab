@@ -4,10 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -59,9 +64,12 @@ class SsoWebLoginActivity : ComponentActivity() {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
 
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int): Int = (v * dp).toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#14171D"))
+            setBackgroundColor(Color.parseColor("#101113"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -71,37 +79,70 @@ class SsoWebLoginActivity : ComponentActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1D222C"))
-            setPadding(32, 20, 32, 20)
+            setBackgroundColor(Color.parseColor("#15171A"))
+            setPadding(dpPx(16), dpPx(9), dpPx(16), dpPx(9))
+        }
+
+        val textStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpPx(12)
+            }
         }
 
         val title = TextView(this).apply {
             text = if (region == StoreRegion.CN) {
-                "中国区 PICO 官方网页登录（支持短信/密码/滑块，完成后自动返回）"
+                "中国区 PICO 官方网页登录"
             } else {
-                "全球区 PICO 官方网页登录（完成后自动返回）"
+                "全球区 PICO 官方网页登录"
             }
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setTextColor(Color.parseColor("#F0F2F5"))
+            setTypeface(null, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-
-        val cancelBtn = Button(this).apply {
-            text = "取消返回"
-            setOnClickListener { finish() }
-        }
-
-        header.addView(title)
-        header.addView(cancelBtn)
 
         val status = TextView(this).apply {
             text = "正在加载官方登录页..."
-            setTextColor(Color.parseColor("#B5C2D6"))
-            textSize = 13f
-            setPadding(32, 10, 32, 10)
-            setBackgroundColor(Color.parseColor("#171B23"))
+            setTextColor(Color.parseColor("#A0A5AE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dpPx(1), 0, 0)
         }
         statusView = status
+
+        textStack.addView(title)
+        textStack.addView(status)
+
+        val cancelBtn = Button(this).apply {
+            text = "取消返回"
+            isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
+            setTextColor(Color.parseColor("#F0F2F5"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(null, Typeface.BOLD)
+            minHeight = dpPx(32)
+            minimumHeight = dpPx(32)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dpPx(14), dpPx(4), dpPx(14), dpPx(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#26292F"))
+                cornerRadius = dpPx(8).toFloat()
+            }
+            setOnClickListener { finish() }
+        }
+
+        header.addView(textStack)
+        header.addView(cancelBtn)
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#2B2E35"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(1).coerceAtLeast(1))
+        }
 
         val wv = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -120,7 +161,7 @@ class SsoWebLoginActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    status.text = "请在下方完成登录，检测会话成功后将自动保存并返回商店"
+                    status.text = "支持短信 / 密码 / 滑块验证，登录成功后自动保存并返回商店"
                     checkCapturedCookies()
                 }
             }
@@ -128,7 +169,7 @@ class SsoWebLoginActivity : ComponentActivity() {
         webView = wv
 
         root.addView(header)
-        root.addView(status)
+        root.addView(divider)
         root.addView(wv)
         setContentView(root)
 

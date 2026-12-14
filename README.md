@@ -51,25 +51,25 @@
 
 | 国区发现页 | 仅免费筛选 | 应用详情页 |
 | --- | --- | --- |
-| ![PSP 国区发现页](assets/screenshots/vr/01_cn_discover.webp) | ![PSP 免费筛选](assets/screenshots/vr/02_cn_free_filter.webp) | ![PSP 应用详情页](assets/screenshots/vr/03_app_detail.webp) |
+| <img src="assets/screenshots/vr/01_cn_discover.webp" alt="PSP 国区发现页" width="420" /> | <img src="assets/screenshots/vr/02_cn_free_filter.webp" alt="PSP 免费筛选" width="420" /> | <img src="assets/screenshots/vr/03_app_detail.webp" alt="PSP 应用详情页" width="420" /> |
 
 | 快捷登录弹窗 | 全球区发现页 | 跨区收藏页 |
 | --- | --- | --- |
-| ![PSP 快捷登录弹窗](assets/screenshots/vr/04_quick_login_dialog.webp) | ![PSP 全球区发现页](assets/screenshots/vr/05_global_discover.webp) | ![PSP 收藏页](assets/screenshots/vr/06_favorites.webp) |
+| <img src="assets/screenshots/vr/04_quick_login_dialog.webp" alt="PSP 快捷登录弹窗" width="420" /> | <img src="assets/screenshots/vr/05_global_discover.webp" alt="PSP 全球区发现页" width="420" /> | <img src="assets/screenshots/vr/06_favorites.webp" alt="PSP 收藏页" width="420" /> |
 
 | 本地应用更新中心 | 双区账号中心 | 国区内置官方网页 SSO |
 | --- | --- | --- |
-| ![PSP 更新中心](assets/screenshots/vr/07_updates_center.webp) | ![PSP 双区账号中心](assets/screenshots/vr/08_dual_accounts.webp) | ![PSP 国区官方网页 SSO](assets/screenshots/vr/09_cn_official_web_sso.webp) |
+| <img src="assets/screenshots/vr/07_updates_center.webp" alt="PSP 更新中心" width="420" /> | <img src="assets/screenshots/vr/08_dual_accounts.webp" alt="PSP 双区账号中心" width="420" /> | <img src="assets/screenshots/vr/09_cn_official_web_sso.webp" alt="PSP 国区官方网页 SSO" width="420" /> |
 
 ### P4 Series 版（PICO 4 / 4 Pro / 4 Ultra / Neo3 零毛玻璃轻量化版）
 
 | 国区发现页 | 全球区发现页 |
 | --- | --- |
-| ![P4 国区发现页](assets/screenshots/vr/10_p4_cn_discover.webp) | ![P4 全球区发现页](assets/screenshots/vr/11_p4_global_discover.webp) |
+| <img src="assets/screenshots/vr/10_p4_cn_discover.webp" alt="P4 国区发现页" width="560" /> | <img src="assets/screenshots/vr/11_p4_global_discover.webp" alt="P4 全球区发现页" width="560" /> |
 
 | 双区账号中心 | 本地应用更新中心 |
 | --- | --- |
-| ![P4 双区账号中心](assets/screenshots/vr/12_p4_dual_accounts.webp) | ![P4 更新中心](assets/screenshots/vr/13_p4_updates_center.webp) |
+| <img src="assets/screenshots/vr/12_p4_dual_accounts.webp" alt="P4 双区账号中心" width="560" /> | <img src="assets/screenshots/vr/13_p4_updates_center.webp" alt="P4 更新中心" width="560" /> |
 
 ---
 

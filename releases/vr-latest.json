@@ -2,20 +2,20 @@
   "tag": "vr-v0.1.4",
   "versionName": "0.1.4",
   "versionCode": 5,
-  "publishedAt": "2026-12-14T19:22:00+08:00",
-  "notes": "1. PSP 空间版全面回归纯正原生 SpatialUI 素雅灰阶风格：去除多余亮蓝/亮绿/亮橙/大红实底与亮黄星标，卡片无底框炭黑星标收藏 + 中性灰下载按钮，双区账号页左右对称，快捷登录弹窗新增滚动保护；2. P4 Series 版升级极简中性炭灰配色，并通过 LocalDensity 按 OS 6 画幅 1:1 等比缩放，商店主页呈现整齐 3 列卡片网格（同屏 6~9 卡）、双区账号页完整并排显示中国区与全球区，彻底解决小窗口截断问题。",
+  "publishedAt": "2026-12-14T20:05:00+08:00",
+  "notes": "1. PSP 空间版全面回归纯正原生 SpatialUI 素雅灰阶风格：去除多余亮蓝/亮绿/亮橙/大红实底与亮黄星标，卡片无底框炭黑星标收藏 + 中性灰下载按钮，双区账号页左右对称，内置官方网页登录/购买顶栏改为浅灰白单栏 + 圆角胶囊按钮；2. P4 Series 版升级极简中性炭灰配色（含内置网页登录/购买紧凑单栏顶栏），并通过 LocalDensity 按 OS 6 画幅 1:1 等比缩放，商店主页呈现整齐 3 列卡片网格、双区账号页完整并排显示中国区与全球区，彻底解决小窗口截断问题。",
   "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.4",
   "assets": {
     "psp": {
       "fileName": "pico-store-psp-os6-v0.1.4.apk",
-      "size": 34978401,
-      "sha256": "444fd544fb7f0e91a474a1539ddcd127cb7d202f8a38779585d2cca8085f2dc4",
+      "size": 35015508,
+      "sha256": "9fc1c706f32ddbc69f432df56fe00b9c0622a07216d29e91702d07209a9bed63",
       "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.4/pico-store-psp-os6-v0.1.4.apk"
     },
     "p4": {
       "fileName": "pico-store-p4-series-os5-v0.1.4.apk",
-      "size": 23297795,
-      "sha256": "0e5a2a56bd7aea6a0ed3c7a78247b552b04326e5385546921450e9ab0a788b07",
+      "size": 23335718,
+      "sha256": "1a41c78697e8a7ea20fb633610008344b9257d74300d7d60c0a85ee970b5e0be",
       "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.4/pico-store-p4-series-os5-v0.1.4.apk"
     }
   }

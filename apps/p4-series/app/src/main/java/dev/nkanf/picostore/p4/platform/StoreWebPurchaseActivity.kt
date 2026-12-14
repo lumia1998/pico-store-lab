@@ -4,9 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -71,9 +76,38 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         }
         cookieManager.flush()
 
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int): Int = (v * dp).toInt()
+        fun styledBtn(label: String, bgHex: String, fgHex: String, marginEndDp: Int = 0, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setTextColor(Color.parseColor(fgHex))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                minHeight = dpPx(32)
+                minimumHeight = dpPx(32)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dpPx(14), dpPx(4), dpPx(14), dpPx(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = dpPx(8).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginEnd = dpPx(marginEndDp)
+                }
+                setOnClickListener { onClick() }
+            }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#14171D"))
+            setBackgroundColor(Color.parseColor("#101113"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -83,39 +117,52 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1D222C"))
-            setPadding(28, 18, 28, 18)
+            setBackgroundColor(Color.parseColor("#15171A"))
+            setPadding(dpPx(16), dpPx(9), dpPx(16), dpPx(9))
+        }
+
+        val textStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpPx(12)
+            }
         }
 
         val title = TextView(this).apply {
             text = "${region.shortLabel}网页商店 · ${appName.ifBlank { "购买应用" }}"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setTextColor(Color.parseColor("#F0F2F5"))
+            setTypeface(null, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
 
-        val browserBtn = Button(this).apply {
-            text = "系统浏览器打开"
-            setOnClickListener { openUrlInBrowserOnly(this@StoreWebPurchaseActivity, url) }
+        val hint = TextView(this).apply {
+            text = "完成购买后点「完成并返回刷新」即可自动同步权益并下载；如需外部支付可点「系统浏览器打开」"
+            setTextColor(Color.parseColor("#A0A5AE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dpPx(1), 0, 0)
         }
 
-        val doneBtn = Button(this).apply {
-            text = "完成并返回刷新"
-            setOnClickListener {
-                notifyControllerAndFinish()
-            }
+        textStack.addView(title)
+        textStack.addView(hint)
+
+        val browserBtn = styledBtn("系统浏览器打开", "#26292F", "#F0F2F5", marginEndDp = 8) {
+            openUrlInBrowserOnly(this@StoreWebPurchaseActivity, url)
+        }
+        val doneBtn = styledBtn("完成并返回刷新", "#E6E8EC", "#141619") {
+            notifyControllerAndFinish()
         }
 
-        header.addView(title)
+        header.addView(textStack)
         header.addView(browserBtn)
         header.addView(doneBtn)
 
-        val hint = TextView(this).apply {
-            text = "在下方 PICO 官方网页完成购买后，点击右上角「完成并返回刷新」即可自动检测权益并下载安装；如支付需跳转外部应用可点「系统浏览器打开」。"
-            setTextColor(Color.parseColor("#B5C2D6"))
-            textSize = 12.5f
-            setPadding(28, 10, 28, 10)
-            setBackgroundColor(Color.parseColor("#171B23"))
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#2B2E35"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(1).coerceAtLeast(1))
         }
 
         val wv = WebView(this).apply {
@@ -146,7 +193,7 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         webView = wv
 
         root.addView(header)
-        root.addView(hint)
+        root.addView(divider)
         root.addView(wv)
         setContentView(root)
 
