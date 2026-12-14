@@ -2,6 +2,20 @@
 
 所有重要变更遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [vr-v0.1.0] - 2026-12-14
+
+### 新增
+
+- **PSP 空间版 VR 客户端（`apps/spatial`）**：面向 PICO Space Pro（PICO OS 6 / `minSdk 35`），基于 PICO Spatial SDK `6.3.4` 与纯 SpatialUI 构建，提供原生空间玻璃面板与悬停高光效果。
+- **P4 Series 轻量化 VR 客户端（`apps/p4-series`）**：面向 PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / `minSdk 29`），采用零毛玻璃深邃暗夜横屏 UI，无额外实时模糊渲染开销。
+- **双区同时登录与一键切换**：支持中国区（CN）与国际区（Global）双账号独立 AES-256-GCM 加密会话同时在线，支持国际区邮箱验证码、国区短信验证码以及国区风控一键内置官方网页 SSO 自动回填会话。
+- **付费应用网页购买**：内置带已登录 Cookie 的官方网页商店购买页，支持「仅用系统浏览器打开」规避国区原生商店 App-Link 劫持，返回后自动刷新入库状态。
+- **本地应用跨区更新中心**：扫描本机已安装第三方应用，跨国区与国际区比对商店最新版本并支持一键更新。
+
+### 修复
+
+- **APK 下载完整性校验与防误报**：强制 `Accept-Encoding: identity`，校验 HTTP `Content-Length` 截断并自动重试（最多 3 次），校验真实 `ZipFile` 与 `AndroidManifest.xml` 可读性并对 PICO CDN 滞后元数据容错，增加下载前可用空间检查、进程级下载互斥锁与 `fd.sync()` + 原子落盘，并移除 `PackageInstaller` 对元数据包名的硬绑定，解决旧版客户端「下载的文件不完整或已损坏」报错。
+
 ## [未发布]
 
 ### 新增

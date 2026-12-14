@@ -2,15 +2,17 @@
 
 # PICO Store Lab
 
-[![CI](https://github.com/nkanf-dev/pico-store-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/nkanf-dev/pico-store-lab/actions/workflows/ci.yml)
+[![CI](https://github.com/lumia1998/pico-store-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lumia1998/pico-store-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b13a22.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/nkanf-dev/pico-store-lab?include_prereleases&color=b13a22)](https://github.com/nkanf-dev/pico-store-lab/releases)
+[![Release](https://img.shields.io/github/v/release/lumia1998/pico-store-lab?include_prereleases&color=b13a22)](https://github.com/lumia1998/pico-store-lab/releases)
 
-[English](README.md) · [在线使用](https://pico.kanglives.top/) · [安装指南](https://pico.kanglives.top/guides/install-global-apps/) · [下载客户端](https://pico.kanglives.top/download/)
+[English](README.md) · [VR 头显版下载（Latest Release）](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 空间版](apps/spatial/README.md) · [P4 系列轻量化版](apps/p4-series/README.md)
 
-想在中国 PICO 上装 VRChat、YouTube VR 或 Virtual Desktop，商店里却搜不到？PICO Store Lab 可以帮你找到应用的 PICO 版本，用自己的 PICO 全球账号下载，再安装到头显，不需要先给头显转区。需要 PICO 账号的应用可以选择全球登录适配。
+基于上游 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 扩展的第三方 PICO 应用商店工具集，现已提供**面向 PICO VR 头显的 2 个独立原生 2D 应用包（PSP 版与 P4 Series 版）**，支持**国区（CN）与国际区（Global）双账号同时登录**、一键切换商店目录、付费应用网页购买，以及**本地已装应用跨区更新检测与一键更新**。
 
-你可以在网页把安装包保存到电脑，也可以使用 Android 客户端，在头显上直接下载并安装。
+- **PICO Space Pro（PICO OS 6）用户**：直接安装 `pico-store-psp-os6-v0.1.0.apk`（原生 SpatialUI 空间玻璃面板 + 悬停高光）。
+- **PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5）用户**：直接安装 `pico-store-p4-series-os5-v0.1.0.apk`（**零毛玻璃**深邃暗夜横屏 UI，无额外实时模糊渲染开销）。
+- 同时也保留网页端、桌面端（Windows / macOS / Linux）与 Python / TypeScript / Rust / Kotlin 多语言 SDK。
 
 **[VRChat PICO 版](https://pico.kanglives.top/apps/vrchat/)** · **[YouTube VR PICO 版](https://pico.kanglives.top/apps/youtube-vr/)** · **[Virtual Desktop PICO 版](https://pico.kanglives.top/apps/virtual-desktop/)** · [浏览全部应用](https://pico.kanglives.top/)
 
@@ -56,21 +58,39 @@
 
 ![网页下载面板，展示应用版本、文件大小与下载按钮](assets/screenshots/web-download-zh-CN.webp)
 
-### 2. 在头显下载并安装
+### 2. 在 PICO VR 头显上直接安装使用（推荐，提供两个独立版本）
 
-先在头显上安装 PICO Store Lab，之后就可以直接在头显里查找、下载和安装应用，无需电脑。
+无需电脑与转区，直接在头显内完成双区浏览、双账号在线、下载安装、网页购软和本地应用更新检测。请根据头显型号选择对应的独立安装包（从 [Latest Release](https://github.com/lumia1998/pico-store-lab/releases/latest) 下载）：
 
-1. 从[最新发布](https://github.com/nkanf-dev/pico-store-lab/releases/latest)下载 `pico-store-android.apk`。如果头显有 APK 安装器，可以直接打开文件；也可以开启 USB 调试、连接电脑后通过 ADB 安装：
+| 版本 | 适用头显 / 系统 | 包名 | 界面与渲染特点 | 下载链接 |
+| --- | --- | --- | --- | --- |
+| **PSP 版**（[源码](apps/spatial/README.md)） | PICO Space Pro（PICO OS 6 / Android 15+，`minSdk 35`） | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + 纯 SpatialUI 空间玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.0.apk) |
+| **P4 Series 版**（[源码](apps/p4-series/README.md)） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+，`minSdk 29`） | `dev.nkanf.picostore.p4` | **零毛玻璃**深邃暗夜横屏 UI，无实时模糊 GPU 开销 | [pico-store-p4-series-os5-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.0.apk) |
+
+**主要能力：**
+
+- **双区同时登录与一键切换**：国区与国际区会话使用 AndroidKeyStore（AES-256-GCM）独立加密存储，可同时保持双区在线，顶部随时切换**中国区 / 国际区**商店与目标设备型号。
+- **原生验证码登录 + 官方网页 SSO 兜底**：国际区支持原生邮箱验证码登录；国区支持原生短信验证码登录，若遇到国区设备风控（错误码 7 / 16），可直接点击一键打开内置官方网页 SSO 登录并自动回填会话。
+- **付费应用网页购买**：付费未购应用点击后会拉起内置官方网页商店（自动同步对应区域已登录 Cookie），并提供「仅用系统浏览器打开」规避国区原生商店 App-Link 劫持；付款返回后自动刷新入库状态。
+- **本地应用更新中心**：扫描本机已安装的第三方应用，跨国区与国际区比对商店最新版本，发现新版本后一键下载更新。
+- **APK 下载完整性加固**：强制 `Accept-Encoding: identity`、检测 HTTP `Content-Length` 截断并自动重试、校验真实 `ZipFile` 与 `AndroidManifest.xml` 完整性（容错处理 PICO CDN 滞后元数据），并移除安装会话对元数据包名的硬绑定，修复旧版客户端“下载的文件不完整或已损坏”的问题。
+
+**安装步骤：**
+
+1. 在头显文件管理器直接安装对应 APK，或通过 ADB 安装：
 
    ```sh
-   adb devices                         # 在头显中同意 USB 调试授权
-   adb install -r pico-store-android.apk
+   adb devices                                      # 在头显中同意 USB 调试授权
+   # PICO Space Pro (PICO OS 6)
+   adb install -r pico-store-psp-os6-v0.1.0.apk
+   # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
+   adb install -r pico-store-p4-series-os5-v0.1.0.apk
    ```
 
-2. 在头显应用库的**未知来源**中打开 **PICO Store Lab**。不同 PICO OS 版本的入口名称可能不同。
-3. 搜索应用，用 PICO 全球账号邮箱和邮件验证码登录。
-4. 免费应用点击**获取**，已拥有的应用点击**下载**。按系统提示允许 PICO Store Lab 安装应用，然后确认安装。
-5. 尚未购买的付费应用，点击**前往 PICO 商店**购买，再返回下载。
+2. 在头显应用库的**未知来源**中打开对应应用。
+3. 在「双区账号」页分别登录中国区和国际区账号（可只登录单区，也可同时登录两区）。
+4. 免费应用或已购应用点击**获取并安装**（首次需授予“允许安装未知应用”权限）；付费未购应用点击**前往网页商店购买**，完成付款返回后即可直接下载安装。
+5. 切换到「更新」页点击**扫描更新**，即可检测并更新头显内已安装的商店应用。
 
 ### 3. Windows、macOS 与 Linux 桌面客户端
 
@@ -162,15 +182,25 @@ pico-store-py --region cn login-window
 | [Kotlin SDK](packages/kotlin/README.md) | Android 应用使用的 Kotlin 客户端 | — |
 | [网站](apps/website) | 中英文应用目录与网页下载 | — |
 | [桌面客户端](apps/desktop-rs) | GPUI 原生桌面应用 | `cargo install pico-store-desktop --locked` |
-| [Android 客户端](apps/android) | 在 PICO 头显上浏览、下载和安装应用 | — |
+| [PSP 空间版 VR 客户端](apps/spatial/README.md) | 面向 PICO Space Pro（PICO OS 6）的纯 SpatialUI 双区商店应用 | [Release APK](https://github.com/lumia1998/pico-store-lab/releases/latest) |
+| [P4 系列轻量化 VR 客户端](apps/p4-series/README.md) | 面向 PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5）的零毛玻璃双区商店应用 | [Release APK](https://github.com/lumia1998/pico-store-lab/releases/latest) |
+| [Android 客户端（旧版保留）](apps/android) | 上游原有 Android 手机/头显通用客户端 | — |
 
 ### 本地开发
 
 克隆仓库后，运行你需要开发的组件：
 
 ```sh
-git clone https://github.com/nkanf-dev/pico-store-lab.git
+git clone https://github.com/lumia1998/pico-store-lab.git
 cd pico-store-lab
+
+# PSP 空间版 VR 客户端（PICO OS 6）：JDK 21、Android SDK 35、PICO Spatial SDK 6.3.4
+cd apps/spatial
+./gradlew testDebugUnitTest assembleDebug
+
+# P4 Series 轻量化 VR 客户端（PICO OS 5）：JDK 21、Android SDK 35（minSdk 29）
+cd apps/p4-series
+./gradlew testDebugUnitTest assembleDebug
 
 # TypeScript SDK 与网站：Node.js 25+
 npm ci
@@ -184,12 +214,12 @@ pico-store-py --help
 # Rust SDK 与桌面客户端：Rust stable
 cargo run -p pico-store-desktop
 
-# Kotlin SDK 与 Android 客户端：Java 17、Android SDK 37
+# Kotlin SDK 与原 Android 客户端：Java 17、Android SDK 37
 cd apps/android
 ./gradlew assembleDebug
 ```
 
-Android 构建产物位于 `apps/android/app/build/outputs/apk/debug/app-debug.apk`。
+VR 两个版本的构建产物分别位于 `apps/spatial/app/build/outputs/apk/debug/app-debug.apk` 与 `apps/p4-series/app/build/outputs/apk/debug/app-debug.apk`。
 
 开发与测试方法见[参与贡献](CONTRIBUTING.zh-CN.md)，部署和发布方法见[发布流程](RELEASING.zh-CN.md)，安全问题请按[安全报告](SECURITY.md)中的方式反馈。
 

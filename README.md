@@ -2,15 +2,17 @@
 
 # PICO Store Lab
 
-[![CI](https://github.com/nkanf-dev/pico-store-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/nkanf-dev/pico-store-lab/actions/workflows/ci.yml)
+[![CI](https://github.com/lumia1998/pico-store-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lumia1998/pico-store-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b13a22.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/nkanf-dev/pico-store-lab?include_prereleases\&color=b13a22)](https://github.com/nkanf-dev/pico-store-lab/releases)
+[![Release](https://img.shields.io/github/v/release/lumia1998/pico-store-lab?include_prereleases\&color=b13a22)](https://github.com/lumia1998/pico-store-lab/releases)
 
-[简体中文](README.zh-CN.md) · [Website](https://pico.kanglives.top/en/) · [Installation guide](https://pico.kanglives.top/en/guides/install-global-apps/) · [Download a client](https://pico.kanglives.top/en/download/)
+[简体中文](README.zh-CN.md) · [VR Headset Releases](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 Edition](apps/spatial/README.md) · [P4 Series OS 5 Edition](apps/p4-series/README.md)
 
-Looking for VRChat, YouTube VR or Virtual Desktop on a PICO headset with the China-region store? PICO Store Lab helps you find the PICO version, download it with your PICO global account, and install it without changing the headset's region. Apps that use PICO accounts can use global sign-in adaptation.
+Extended from [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab), this fork adds **two standalone native 2D VR headset store apps (PSP Edition & P4 Series Edition)** with **simultaneous China + Global dual-region login**, instant storefront switching, built-in web purchasing for paid apps, and a **local app cross-region update center**.
 
-Use the website to save an APK to your computer, or use the Android app to download and install on your headset.
+- **PICO Space Pro (PICO OS 6)**: install `pico-store-psp-os6-v0.1.0.apk` (pure PICO SpatialUI glass panel & hover effects).
+- **PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)**: install `pico-store-p4-series-os5-v0.1.0.apk` (**zero-blur** lightweight dark landscape UI for smooth VR rendering).
+- Also retains the website, desktop app (Windows / macOS / Linux), and TypeScript / Python / Rust / Kotlin SDKs.
 
 **[VRChat for PICO](https://pico.kanglives.top/en/apps/vrchat/)** · **[YouTube VR for PICO](https://pico.kanglives.top/en/apps/youtube-vr/)** · **[Virtual Desktop for PICO](https://pico.kanglives.top/en/apps/virtual-desktop/)** · [Browse all apps](https://pico.kanglives.top/en/)
 
@@ -57,19 +59,37 @@ If the email hasn’t arrived, check your spam folder and confirm you entered th
 
 ![Web download panel with app version, file size and download buttons](assets/screenshots/web-download-en.webp)
 
-### 2. Download and install on your headset
+### 2. Install directly on your PICO VR headset (Recommended — 2 standalone editions)
 
-Install PICO Store Lab on your headset once, then use it to find and install apps without a computer.
+Browse both storefronts, stay signed in to China and Global accounts simultaneously, purchase paid apps in the web store, and detect/install updates for locally installed apps directly inside your headset. Download the APK matching your headset from the [latest release](https://github.com/lumia1998/pico-store-lab/releases/latest):
 
-1. Download `pico-store-android.apk` from the [latest release](https://github.com/nkanf-dev/pico-store-lab/releases/latest). Open it with your headset’s APK installer, if available, or install it from a computer with ADB:
+| Edition | Target Headset / OS | Package Name | UI & Rendering | Download |
+| --- | --- | --- | --- | --- |
+| **PSP Edition** ([docs](apps/spatial/README.md)) | PICO Space Pro (PICO OS 6 / Android 15+, `minSdk 35`) | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + pure SpatialUI glass panels & hover feedback | [pico-store-psp-os6-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.0.apk) |
+| **P4 Series Edition** ([docs](apps/p4-series/README.md)) | PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5 / Android 10+, `minSdk 29`) | `dev.nkanf.picostore.p4` | **Zero-blur** dark widescreen 2D UI with minimal GPU overhead | [pico-store-p4-series-os5-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.0.apk) |
+
+**Highlights:**
+
+- **Simultaneous dual-region login & instant switching**: China and Global sessions are stored independently with AndroidKeyStore (AES-256-GCM). Switch between **China / Global** storefronts and target headset profiles without signing out.
+- **Native OTP + Official Web SSO fallback**: Global supports native email OTP; China supports native SMS OTP plus one-click built-in official WebView SSO when risk control (error 7 / 16) triggers, capturing and verifying the session automatically.
+- **Web store purchase for paid apps**: Paid unowned apps open the official web store inside an embedded cookie-synced window, with an external browser-only fallback (avoiding China native store App-Link hijacking) and automatic ownership refresh upon returning.
+- **Cross-region local app update center**: Scans installed third-party apps on the headset, queries both China and Global catalogs for newer versions, and updates them with one click.
+- **Hardened APK download & integrity checks**: Forces `Accept-Encoding: identity`, retries truncated HTTP `Content-Length` transfers, verifies real `ZipFile` + `AndroidManifest.xml` readability (tolerating stale PICO CDN metadata instead of false-failing as corrupted), checks free storage before downloading, writes with `fd.sync()` + atomic rename, and removes strict metadata package-name binding on `PackageInstaller` sessions.
+
+**Installation:**
+
+1. Open the downloaded APK with your headset's file manager, or install via ADB:
    ```sh
-   adb devices                         # accept the USB debugging prompt in the headset
-   adb install -r pico-store-android.apk
+   adb devices                                      # accept the USB debugging prompt in the headset
+   # PICO Space Pro (PICO OS 6)
+   adb install -r pico-store-psp-os6-v0.1.0.apk
+   # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
+   adb install -r pico-store-p4-series-os5-v0.1.0.apk
    ```
-2. Open **PICO Store Lab** from **Unknown Sources** in your headset’s app library. The section name may vary by PICO OS version.
-3. Search for an app and sign in using your PICO global account email and verification code.
-4. Choose **Get** for a free app or **Download** for one you already own. When prompted, allow PICO Store Lab to install apps and confirm the installation.
-5. For paid apps you don’t own yet, choose **View in PICO Store** to purchase them, then return to download.
+2. Launch the app from **Unknown Sources** in your headset's app library.
+3. Open the **Accounts** tab to sign in to your China and/or Global PICO account(s).
+4. Click **Get & Install** for free or owned apps (grant install-unknown-apps permission on first use), or open the web store for paid apps and return to download immediately after checkout.
+5. Open the **Updates** tab and click **Scan Updates** to check and update installed apps across both regions.
 
 ### 3. Desktop app for Windows, macOS, and Linux
 
@@ -161,15 +181,25 @@ PICO Store Lab includes SDKs for searching apps, retrieving app details, email s
 | [Kotlin SDK](packages/kotlin/README.md) | Kotlin client used by the Android app                | —                                           |
 | [Website](apps/website)                 | Chinese and English app catalog and web downloads    | —                                           |
 | [Desktop app](apps/desktop-rs)          | Native GPUI desktop app                              | `cargo install pico-store-desktop --locked` |
-| [Android app](apps/android)             | Browse, download, and install apps on a PICO headset | —                                           |
+| [PSP VR app (PICO OS 6)](apps/spatial/README.md) | Pure SpatialUI dual-region store app for PICO Space Pro | [Release APK](https://github.com/lumia1998/pico-store-lab/releases/latest) |
+| [P4 Series VR app (PICO OS 5)](apps/p4-series/README.md) | Zero-blur dual-region store app for PICO 4 / 4 Pro / 4 Ultra / Neo3 | [Release APK](https://github.com/lumia1998/pico-store-lab/releases/latest) |
+| [Legacy Android app](apps/android) | Upstream Android phone/headset client (retained untouched) | — |
 
 ### Local development
 
 Clone the repository and run the commands for the component you want to work on:
 
 ```sh
-git clone https://github.com/nkanf-dev/pico-store-lab.git
+git clone https://github.com/lumia1998/pico-store-lab.git
 cd pico-store-lab
+
+# PSP VR app (PICO OS 6) — JDK 21, Android SDK 35, PICO Spatial SDK 6.3.4
+cd apps/spatial
+./gradlew testDebugUnitTest assembleDebug
+
+# P4 Series VR app (PICO OS 5) — JDK 21, Android SDK 35 (minSdk 29)
+cd apps/p4-series
+./gradlew testDebugUnitTest assembleDebug
 
 # TypeScript SDK and website — Node.js 25+
 npm ci
@@ -183,12 +213,12 @@ pico-store-py --help
 # Rust SDK and desktop app — Rust stable
 cargo run -p pico-store-desktop
 
-# Kotlin SDK and Android app — Java 17, Android SDK 37
+# Kotlin SDK and legacy Android app — Java 17, Android SDK 37
 cd apps/android
 ./gradlew assembleDebug
 ```
 
-The Android build is saved to `apps/android/app/build/outputs/apk/debug/app-debug.apk`.
+The VR builds are saved to `apps/spatial/app/build/outputs/apk/debug/app-debug.apk` and `apps/p4-series/app/build/outputs/apk/debug/app-debug.apk`.
 
 See [Contributing](CONTRIBUTING.md) for development and test instructions, [Releasing](RELEASING.md) for deployment and publishing, and [Security](SECURITY.md) to report a vulnerability.
 

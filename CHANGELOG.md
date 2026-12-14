@@ -2,6 +2,20 @@
 
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [vr-v0.1.0] - 2026-12-14
+
+### Added
+
+- **PSP Spatial VR Edition (`apps/spatial`)**: Standalone 2D Planar Spatial app for PICO Space Pro (PICO OS 6, `minSdk 35`) built on PICO Spatial SDK `6.3.4` and pure SpatialUI glass surfaces.
+- **P4 Series Lightweight VR Edition (`apps/p4-series`)**: Standalone zero-blur dark widescreen VR app for PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5, `minSdk 29`) with no runtime blur overhead.
+- **Simultaneous dual-region login & storefront switching**: Independent AndroidKeyStore (AES-256-GCM) sessions for China and Global accounts, native email/SMS OTP login, plus one-click built-in official WebView SSO fallback for China risk-control (error 7 / 16).
+- **Web store purchasing for paid apps**: Embedded cookie-synced official web store window with external browser-only fallback (avoiding China native store App-Link hijacking) and automatic entitlement refresh on return.
+- **Cross-region local app update center**: Scans installed apps via `PackageManager`, checks newer versions across both China and Global stores, and updates them with one click.
+
+### Fixed
+
+- **Hardened APK download & integrity verification**: Enforces `Accept-Encoding: identity`, retries truncated HTTP `Content-Length` transfers up to 3 times, validates real `ZipFile` + `AndroidManifest.xml` archive readability while tolerating stale PICO CDN `md5`/`size` metadata, checks available storage space before writing, uses a process-wide download lock with `fd.sync()` and atomic moves, and drops strict metadata `setAppPackageName` binding on `PackageInstaller` sessions.
+
 ## [Unreleased]
 
 ### Added
