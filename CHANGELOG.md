@@ -1,5 +1,13 @@
 # 更新日志
 
+## [vr-v0.1.5] - 2026-12-14
+
+### 修复
+- **修复美区等外区账号下载未入库免费应用（如 VRChat）报 `110004 (no offer in this region)` 的问题**：
+  - 全球区免费领取入库（`/api/app/v1/item/price`，严格锁定 `is_free_entitlment=true` 与 `amount=0`）在遇到币种/地区不匹配（如镜像默认返回日区 `JPY` 而账号属美区 `USD`）时，自动按常见外区结算币种（`USD / JPY / EUR / GBP / SGD / HKD / TWD / KRW / AUD / CAD`）回退重试；认证失效（`10006` 等）立即中止不刷接口。
+  - **PICO 4 Pro（`A8A10`）全球区自动兼容回退 `PICO 4（A8110）`**：国行独有机型在部分全球区应用无独立报价或取链失败时，自动以同二进制架构的 `A8110` 获取权益与 PICO CDN 下载链接。
+- **完善接口与安装器报错详情**：保留 PICO 接口原文 `msg` 与 Android `PackageInstaller.EXTRA_STATUS_MESSAGE`，失败原因更直观，并在最终地区受限时引导使用详情页「网页商店详情」或 `pico.kanglives.top` 领取后再直连下载。
+
 ## [vr-v0.1.4] - 2026-12-14
 
 ### 界面与适配优化

@@ -468,7 +468,11 @@ object DualRegionProtocol {
     fun parseFreeAcquisition(text: String): String {
         val root = JSONObject(text)
         val code = root.optInt("code", -1)
-        if (code != 0) throw StoreApiException("PICO free acquisition failed: $code", code)
+        if (code != 0) {
+            val msg = root.optString("msg").trim()
+            val detail = if (msg.isNotBlank()) "$code ($msg)" else "$code"
+            throw StoreApiException("PICO free acquisition failed: $detail", code)
+        }
         val data = root.optJSONObject("data") ?: throw StoreApiException("PICO free acquisition returned no order")
         if (!data.optBoolean("free", false)) throw StoreApiException("PICO did not confirm a free order")
         val orderId = data.opt("order_id")?.toString().orEmpty()
@@ -488,7 +492,11 @@ object DualRegionProtocol {
     fun parseDownloadInfo(text: String, target: StoreTarget): DownloadInfo {
         val root = JSONObject(text)
         val code = root.optInt("code", -1)
-        if (code != 0) throw StoreApiException("PICO download info failed: $code", code)
+        if (code != 0) {
+            val msg = root.optString("msg").trim()
+            val detail = if (msg.isNotBlank()) "$code ($msg)" else "$code"
+            throw StoreApiException("PICO download info failed: $detail", code)
+        }
         val data = root.optJSONObject("data") ?: throw StoreApiException("PICO download info missing data")
         val pkg = data.optJSONObject("package") ?: throw StoreApiException("PICO download info missing package")
         if (data.opt("item_id")?.toString() != target.itemId || pkg.optString("package_name") != target.packageName) {

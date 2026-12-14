@@ -208,6 +208,97 @@ class DualRegionClient(
             transport.execute(DualRegionProtocol.freeAcquisitionRequest(auth, item, config), 1).body,
         )
 
+    private fun candidateConfigsForDownload(config: StoreConfig): List<StoreConfig> = buildList {
+        add(config)
+        // PICO 4 Pro (A8A10) is China-exclusive hardware; some Global offers only map to PICO 4 (A8110)
+        // while both headsets share the exact same APK binaries on PICO OS 5.
+        if (config.region == StoreRegion.GLOBAL && config.deviceName == PicoDevice.PICO_4_PRO.code) {
+            add(config.copy(deviceName = PicoDevice.PICO_4.code))
+        }
+    }
+
+    private fun candidateCurrenciesForFreeClaim(item: PublicItem, config: StoreConfig): List<String> {
+        val primary = item.currency.trim().uppercase().takeIf { it.isNotBlank() }
+        if (config.region == StoreRegion.CN) {
+            return listOf(primary ?: "CNY")
+        }
+        // Global mirror metadata (pico.kanglives.top) is served from Japan and defaults to JPY,
+        // whereas the signed-in user's Global account may belong to US/EU/UK/SG/HK/TW/KR/AU/CA.
+        // Retrying 0-price free entitlement claims across common store currencies resolves 110004/11004
+        // currency mismatches safely (always is_free_entitlment=true & amount=0).
+        return buildList {
+            if (primary != null) add(primary)
+            for (cur in GLOBAL_FREE_CLAIM_CURRENCIES) {
+                if (cur !in this) add(cur)
+            }
+        }
+    }
+
+    private fun tryDownloadInfoWithFallback(
+        target: StoreTarget,
+        auth: PicoAuth,
+        config: StoreConfig,
+    ): DownloadInfo? {
+        for (cfg in candidateConfigsForDownload(config)) {
+            val info = runCatching { downloadInfo(target, auth, cfg) }.getOrNull()
+            if (info != null) return info
+        }
+        return null
+    }
+
+    private fun resolveItemWithFallback(
+        target: StoreTarget,
+        auth: PicoAuth,
+        config: StoreConfig,
+        fallbackItem: PublicItem?,
+        useGlobalWebMirror: Boolean,
+    ): PublicItem? {
+        var resolved: PublicItem? = null
+        for (cfg in candidateConfigsForDownload(config)) {
+            val candidate = runCatching { item(target, cfg, auth, useGlobalWebMirror) }.getOrNull()
+            if (candidate != null) {
+                resolved = candidate
+                if (candidate.offerExists != false) return candidate
+            }
+        }
+        return resolved ?: fallbackItem
+    }
+
+    private fun acquireFreeWithFallbacks(
+        item: PublicItem,
+        auth: PicoAuth,
+        config: StoreConfig,
+    ): Throwable? {
+        val configs = candidateConfigsForDownload(config)
+        val currencies = candidateCurrenciesForFreeClaim(item, config)
+        var firstError: Throwable? = null
+        // Currency outer loop so US accounts (USD) succeed within 2-4 requests even when A8A10 -> A8110 fallback is needed.
+        for (currency in currencies) {
+            for (cfg in configs) {
+                val err = runCatching {
+                    acquireFree(item.copy(currency = currency), auth, cfg)
+                }.exceptionOrNull()
+                if (err == null) return null
+                if (firstError == null) firstError = err
+                val code = (err as? StoreApiException)?.errorCode
+                // Stop immediately on auth/session failure; currency fallback won't fix expired login.
+                if (code == 10006 || code == 10005 || code == 10001) {
+                    return err
+                }
+            }
+        }
+        val apiErr = firstError as? StoreApiException
+        if (apiErr?.errorCode == 110004 || apiErr?.errorCode == 11004) {
+            return StoreApiException(
+                "该免费应用在当前账号地区或网络下无法自动领取入库（错误码 ${apiErr.errorCode}）。" +
+                    "可先点应用详情页「网页商店详情」手动免费领取，或前往 pico.kanglives.top 领取入库后再回来直连下载。",
+                apiErr.errorCode,
+                apiErr,
+            )
+        }
+        return firstError
+    }
+
     fun ensureEntitlement(
         target: StoreTarget,
         auth: PicoAuth,
@@ -215,8 +306,7 @@ class DualRegionClient(
         fallbackItem: PublicItem? = null,
         useGlobalWebMirror: Boolean = true,
     ): PublicItem {
-        val current = runCatching { item(target, config, auth, useGlobalWebMirror) }.getOrNull()
-            ?: fallbackItem
+        val current = resolveItemWithFallback(target, auth, config, fallbackItem, useGlobalWebMirror)
             ?: throw StoreApiException("无法读取应用详情，请稍后重试")
         if (current.isOwned) return current
         if (current.offerExists == false) {
@@ -225,9 +315,9 @@ class DualRegionClient(
         if (!current.isFree) {
             throw StoreApiException("该应用为付费应用，请先在官方商店购买后再下载")
         }
-        val acquisitionError = runCatching { acquireFree(current, auth, config) }.exceptionOrNull()
+        val acquisitionError = acquireFreeWithFallbacks(current, auth, config)
         repeat(3) { attempt ->
-            val updated = runCatching { item(target, config, auth, useGlobalWebMirror = false) }.getOrNull()
+            val updated = resolveItemWithFallback(target, auth, config, null, useGlobalWebMirror = false)
             if (updated?.isOwned == true) return updated
             if (attempt < 2) Thread.sleep(450)
         }
@@ -248,11 +338,10 @@ class DualRegionClient(
         fallbackItem: PublicItem? = null,
         useGlobalWebMirror: Boolean = true,
     ): DownloadInfo {
-        val directInfo = runCatching { downloadInfo(target, auth, config) }.getOrNull()
+        val directInfo = tryDownloadInfoWithFallback(target, auth, config)
         if (directInfo != null) return directInfo
 
-        val current = runCatching { item(target, config, auth, useGlobalWebMirror) }.getOrNull()
-            ?: fallbackItem
+        val current = resolveItemWithFallback(target, auth, config, fallbackItem, useGlobalWebMirror)
             ?: throw StoreApiException("无法获取应用权益信息，请稍后重试")
         if (current.offerExists == false) {
             throw StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
@@ -260,14 +349,29 @@ class DualRegionClient(
         if (!current.isFree) {
             throw StoreApiException("该应用为付费应用且尚未入库，请先在官方网页商店购买后再下载")
         }
-        val acquisitionError = runCatching { acquireFree(current, auth, config) }.exceptionOrNull()
+        val acquisitionError = acquireFreeWithFallbacks(current, auth, config)
         repeat(3) { attempt ->
-            val info = runCatching { downloadInfo(target, auth, config) }.getOrNull()
+            val info = tryDownloadInfoWithFallback(target, auth, config)
             if (info != null) return info
             if (attempt < 2) Thread.sleep(450)
         }
         if (acquisitionError != null) throw acquisitionError
-        return downloadInfo(target, auth, config)
+        return downloadInfo(target, auth, candidateConfigsForDownload(config).last())
+    }
+
+    private companion object {
+        private val GLOBAL_FREE_CLAIM_CURRENCIES = listOf(
+            "USD",
+            "JPY",
+            "EUR",
+            "GBP",
+            "SGD",
+            "HKD",
+            "TWD",
+            "KRW",
+            "AUD",
+            "CAD",
+        )
     }
 
     fun sendGlobalEmailCode(email: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)) {

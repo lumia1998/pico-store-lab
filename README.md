@@ -16,8 +16,8 @@
 
 | 版本 | 适用头显 / 系统 | 界面特点 | 直链下载 |
 | --- | --- | --- | --- |
-| **PSP 版**（`apps/spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.4.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.4.apk) |
-| **P4 Series 版**（`apps/p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.4.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.4.apk) |
+| **PSP 版**（`apps/spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.5.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.5.apk) |
+| **P4 Series 版**（`apps/p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.5.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.5.apk) |
 
 ---
 
@@ -26,9 +26,9 @@
 1. **安装到头显**：在头显文件管理器直接点击 APK 安装，或通过 ADB 安装：
    ```sh
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.4.apk
+   adb install -r pico-store-psp-os6-v0.1.5.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.4.apk
+   adb install -r pico-store-p4-series-os5-v0.1.5.apk
    ```
 2. **双区同时登录**：打开 **双区账号** 页，分别登录中国区和全球区账号（AndroidKeyStore 独立加密保存，可同时在线）：
    - **全球区**：邮箱 + 邮件验证码（或网页 SSO）。

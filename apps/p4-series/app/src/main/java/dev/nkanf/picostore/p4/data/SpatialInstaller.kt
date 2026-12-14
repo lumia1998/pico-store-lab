@@ -301,7 +301,9 @@ class SpatialInstaller(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty().trim()
             val pkgName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME).orEmpty()
+            val detailSuffix = if (statusMessage.isNotBlank()) "（$statusMessage）" else ""
             when (status) {
                 PackageInstaller.STATUS_SUCCESS -> {
                     onStatus("安装完成", false)
@@ -320,11 +322,11 @@ class SpatialInstaller(
                     }
                 }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> onStatus("已取消安装", false)
-                PackageInstaller.STATUS_FAILURE_STORAGE -> onStatus("设备存储空间不足，安装失败", true)
-                PackageInstaller.STATUS_FAILURE_CONFLICT -> onStatus("应用签名与本机已有版本冲突，需先卸载旧版本再安装", true)
-                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> onStatus("该安装包与当前头显设备不兼容", true)
-                PackageInstaller.STATUS_FAILURE_INVALID -> onStatus("安装包无效或已损坏", true)
-                else -> onStatus("安装失败（状态码 $status）", true)
+                PackageInstaller.STATUS_FAILURE_STORAGE -> onStatus("设备存储空间不足，安装失败$detailSuffix", true)
+                PackageInstaller.STATUS_FAILURE_CONFLICT -> onStatus("应用签名与本机已有版本冲突，需先卸载旧版本再安装$detailSuffix", true)
+                PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> onStatus("该安装包与当前头显系统/设备不兼容$detailSuffix", true)
+                PackageInstaller.STATUS_FAILURE_INVALID -> onStatus("安装包无效或已损坏$detailSuffix", true)
+                else -> onStatus("安装失败（状态码 $status${if (statusMessage.isNotBlank()) "：$statusMessage" else ""}）", true)
             }
         }
     }

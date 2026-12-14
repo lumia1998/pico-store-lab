@@ -4,6 +4,7 @@ import dev.nkanf.picostore.spatial.sdk.DualRegionClient
 import dev.nkanf.picostore.spatial.sdk.DualRegionProtocol
 import dev.nkanf.picostore.spatial.sdk.PicoAuth
 import dev.nkanf.picostore.spatial.sdk.PicoDevice
+import dev.nkanf.picostore.spatial.sdk.StoreApiException
 import dev.nkanf.picostore.spatial.sdk.StoreConfig
 import dev.nkanf.picostore.spatial.sdk.StoreRegion
 import dev.nkanf.picostore.spatial.sdk.StoreResponse
@@ -259,6 +260,119 @@ class AppSelfUpdaterAndSearchTest {
         assertEquals(2, summary.updates.size)
         assertEquals(setOf("com.nextgenreality.GunClubVR", "com.hidden.reality.series"), summary.updates.map { it.installed.packageName }.toSet())
         assertEquals(listOf("com.local.unlisted.tool"), summary.unmatchedInstalled.map { it.packageName })
+    }
+
+    @Test
+    fun globalUsAccountFreeClaimRetriesUsdAndPico4FallbackOn110004() {
+        val target = StoreTarget("7288745304105664518", "com.vrchat.android", "VRChat")
+        val cfg = StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO)
+        val auth = PicoAuth(uid = "88888", token = "us-tok", region = StoreRegion.GLOBAL)
+        val jpyMirrorItem = """
+            {
+              "itemId": "7288745304105664518",
+              "packageName": "com.vrchat.android",
+              "name": "VRChat",
+              "versionCode": 976200,
+              "price": "0",
+              "currency": "JPY",
+              "offerExists": true
+            }
+        """.trimIndent()
+        val vrchatCdnJson = """
+            {"code":0,"data":{"item_id":7288745304105664518,"package":{"package_name":"com.vrchat.android","version_code":976200,"version":"2026.2.1","size":4096,"md5":"fedcba9876543210fedcba9876543210","path":"https://cdn.picovr.com/vrchat.apk"}}}
+        """.trimIndent()
+
+        val claimAttempts = mutableListOf<Pair<String, String>>()
+        var acquired = false
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("China IP geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/item") -> StoreResponse(200, jpyMirrorItem)
+                    req.url.contains("/api/app/v1/item/price") -> {
+                        val body = req.body.orEmpty()
+                        assertTrue("Free claim must strictly set is_free_entitlment=true", body.contains("\"is_free_entitlment\":true"))
+                        assertTrue("Free claim must strictly set amount=0", body.contains("\"amount\":\"0\""))
+                        val cur = Regex("\"currency\":\"([A-Z]+)\"").find(body)?.groupValues?.get(1).orEmpty()
+                        val dev = Regex("device_name=([A-Z0-9]+)").find(req.url)?.groupValues?.get(1).orEmpty()
+                        claimAttempts += cur to dev
+                        if (cur == "USD" && dev == PicoDevice.PICO_4.code) {
+                            acquired = true
+                            StoreResponse(200, """{"code":0,"data":{"free":true,"order_id":777777}}""")
+                        } else {
+                            StoreResponse(200, """{"code":110004,"msg":"no offer in this region"}""")
+                        }
+                    }
+                    req.url.contains("/api/app/v1/download/info") -> {
+                        val dev = Regex("device_name=([A-Z0-9]+)").find(req.url)?.groupValues?.get(1).orEmpty()
+                        if (acquired && dev == PicoDevice.PICO_4.code) {
+                            StoreResponse(200, vrchatCdnJson)
+                        } else {
+                            StoreResponse(200, """{"code":110001,"msg":"has no entitlement"}""")
+                        }
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+
+        val info = client.entitledDownloadInfo(target, auth, cfg, useGlobalWebMirror = true)
+        assertTrue(acquired)
+        assertEquals("https://cdn.picovr.com/vrchat.apk", info.url)
+        assertEquals(
+            listOf(
+                "JPY" to PicoDevice.PICO_4_PRO.code,
+                "JPY" to PicoDevice.PICO_4.code,
+                "USD" to PicoDevice.PICO_4_PRO.code,
+                "USD" to PicoDevice.PICO_4.code,
+            ),
+            claimAttempts,
+        )
+    }
+
+    @Test
+    fun globalFreeClaimExhausted110004ReturnsFriendlyErrorAndAuthErrorStopsFast() {
+        val target = StoreTarget("7288745304105664518", "com.vrchat.android", "VRChat")
+        val cfg = StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_ULTRA)
+        val auth = PicoAuth(uid = "88888", token = "us-tok", region = StoreRegion.GLOBAL)
+        val jpyMirrorItem = """{"itemId":"7288745304105664518","packageName":"com.vrchat.android","name":"VRChat","versionCode":976200,"price":"0","currency":"JPY","offerExists":true}"""
+
+        val exhaustedClient = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/item") -> StoreResponse(200, jpyMirrorItem)
+                    req.url.contains("/api/app/v1/item/price") -> StoreResponse(200, """{"code":110004,"msg":"no offer in this region"}""")
+                    req.url.contains("/api/app/v1/download/info") -> StoreResponse(200, """{"code":110001,"msg":"has no entitlement"}""")
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val err = runCatching { exhaustedClient.entitledDownloadInfo(target, auth, cfg, useGlobalWebMirror = true) }.exceptionOrNull()
+        assertTrue(err is StoreApiException)
+        assertEquals(110004, (err as StoreApiException).errorCode)
+        assertTrue(err.message.orEmpty().contains("网页商店详情"))
+        assertTrue(err.message.orEmpty().contains("pico.kanglives.top"))
+
+        var authClaimCalls = 0
+        val authExpiredClient = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/item") -> StoreResponse(200, jpyMirrorItem)
+                    req.url.contains("/api/app/v1/item/price") -> {
+                        authClaimCalls++
+                        StoreResponse(200, """{"code":10006,"msg":"Login required"}""")
+                    }
+                    req.url.contains("/api/app/v1/download/info") -> StoreResponse(200, """{"code":110001,"msg":"has no entitlement"}""")
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val authErr = runCatching { authExpiredClient.entitledDownloadInfo(target, auth, cfg, useGlobalWebMirror = true) }.exceptionOrNull()
+        assertTrue(authErr is StoreApiException)
+        assertEquals(10006, (authErr as StoreApiException).errorCode)
+        assertEquals(1, authClaimCalls)
     }
 
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =
