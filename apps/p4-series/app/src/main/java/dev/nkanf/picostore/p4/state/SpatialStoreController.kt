@@ -973,6 +973,7 @@ class SpatialStoreController(context: Context) {
         val globalAuth = globalAccount?.auth
         val extraKnown = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
 
+        val useMirror = useGlobalSearchMirror
         updateWorker.execute {
             val installed = scanner.scanCandidateApps(extraKnownPackages = extraKnown)
             postMain {
@@ -985,6 +986,8 @@ class SpatialStoreController(context: Context) {
                 activeRegion = currentRegion,
                 cnAuth = cnAuth,
                 globalAuth = globalAuth,
+                useGlobalWebMirror = useMirror,
+                trackedApps = trackedApps,
             ) { checked, total ->
                 postMain { updateScanProgress = checked to total }
             }

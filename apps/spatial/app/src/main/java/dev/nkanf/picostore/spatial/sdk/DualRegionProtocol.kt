@@ -139,6 +139,58 @@ object DualRegionProtocol {
 
     const val WEB_MIRROR_HOST = "https://pico.kanglives.top"
 
+    fun webMirrorCatalogRequest(config: StoreConfig): RequestSpec {
+        val query = linkedMapOf(
+            "region" to config.region.wireName,
+            "device" to config.deviceName,
+            "lang" to config.language,
+        ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/apps?$query",
+            method = "GET",
+            headers = mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to "PicoStoreVR/0.1.3",
+            ),
+        )
+    }
+
+    fun parseWebMirrorCatalog(text: String, config: StoreConfig): List<PublicItem> {
+        val root = JSONObject(text)
+        val rawItems = root.optJSONArray("items") ?: return emptyList()
+        val results = mutableListOf<PublicItem>()
+        for (i in 0 until rawItems.length()) {
+            val item = rawItems.optJSONObject(i) ?: continue
+            val itemId = item.opt("itemId")?.toString().orEmpty()
+            val packageName = item.optString("packageName")
+            val version = item.optLong("versionCode", 0L)
+            if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+                !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+                version <= 0L
+            ) continue
+            val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            results += PublicItem(
+                itemId = itemId,
+                packageName = packageName,
+                name = item.optString("name", packageName).ifBlank { packageName },
+                versionCode = version,
+                price = item.opt("price")?.toString().orEmpty(),
+                officialUrl = "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/$itemId",
+                region = config.region,
+                iconUrl = imageUrl(item.optString("iconUrl")),
+                coverUrl = imageUrl(item.optString("coverUrl")),
+                publisher = item.optString("publisher"),
+                genres = item.optString("genres"),
+                appVersion = item.optString("appVersion"),
+                currency = item.optString("currency"),
+                score = score,
+                entitlementStatus = null,
+                offerExists = true,
+            )
+        }
+        return results
+    }
+
     fun webMirrorItemRequest(target: StoreTarget, config: StoreConfig): RequestSpec {
         val query = linkedMapOf(
             "region" to config.region.wireName,

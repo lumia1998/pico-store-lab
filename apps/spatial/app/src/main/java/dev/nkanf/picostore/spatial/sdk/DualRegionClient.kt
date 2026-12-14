@@ -152,6 +152,11 @@ class DualRegionClient(
         return SectionPage(merged.values.toList(), hasMore)
     }
 
+    fun webMirrorCatalogByPackage(config: StoreConfig): Map<String, PublicItem> {
+        val resp = transport.execute(DualRegionProtocol.webMirrorCatalogRequest(config), 1)
+        return DualRegionProtocol.parseWebMirrorCatalog(resp.body, config).associateBy { it.packageName }
+    }
+
     fun itemByPackage(packageName: String, config: StoreConfig, auth: PicoAuth? = null): PublicItem =
         DualRegionProtocol.parseItemByPackage(
             transport.execute(DualRegionProtocol.itemByPackageRequest(packageName, config, auth), 2).body,

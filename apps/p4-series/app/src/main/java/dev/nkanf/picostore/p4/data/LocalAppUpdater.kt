@@ -59,6 +59,17 @@ class TrackedAppsStore(context: Context) {
         }.getOrNull()
     }
 
+    fun trackedTarget(packageName: String): StoreTarget? {
+        val raw = prefs.getString(packageName, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val itemId = obj.optString("itemId")
+            val pkg = obj.optString("packageName")
+            val name = obj.optString("name", pkg).ifBlank { pkg }
+            StoreTarget(itemId, pkg, name)
+        }.getOrNull()
+    }
+
     fun allTrackedPackages(): Set<String> = prefs.all.keys.toSet()
 }
 
@@ -132,6 +143,8 @@ class CrossRegionUpdateChecker(
         activeRegion: StoreRegion,
         cnAuth: PicoAuth?,
         globalAuth: PicoAuth?,
+        useGlobalWebMirror: Boolean = true,
+        trackedApps: TrackedAppsStore? = null,
         onProgress: (checked: Int, total: Int) -> Unit = { _, _ -> },
     ): UpdateScanSummary {
         if (installedApps.isEmpty()) {
@@ -139,6 +152,11 @@ class CrossRegionUpdateChecker(
         }
         val cnConfig = StoreConfig.forRegion(StoreRegion.CN, device)
         val globalConfig = StoreConfig.forRegion(StoreRegion.GLOBAL, device)
+        val globalMirrorCatalog: Map<String, PublicItem> = if (useGlobalWebMirror) {
+            runCatching { client.webMirrorCatalogByPackage(globalConfig) }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
         val pool = Executors.newFixedThreadPool(4)
         try {
             val total = installedApps.size
@@ -147,7 +165,17 @@ class CrossRegionUpdateChecker(
             val futures = installedApps.map { app ->
                 pool.submit(
                     Callable {
-                        val match = lookupBestMatch(app, cnConfig, globalConfig, activeRegion, cnAuth, globalAuth)
+                        val match = lookupBestMatch(
+                            app = app,
+                            cnConfig = cnConfig,
+                            globalConfig = globalConfig,
+                            activeRegion = activeRegion,
+                            cnAuth = cnAuth,
+                            globalAuth = globalAuth,
+                            useGlobalWebMirror = useGlobalWebMirror,
+                            globalMirrorCatalog = globalMirrorCatalog,
+                            trackedApps = trackedApps,
+                        )
                         synchronized(lock) {
                             completed++
                             onProgress(completed, total)
@@ -187,9 +215,55 @@ class CrossRegionUpdateChecker(
         activeRegion: StoreRegion,
         cnAuth: PicoAuth?,
         globalAuth: PicoAuth?,
+        useGlobalWebMirror: Boolean,
+        globalMirrorCatalog: Map<String, PublicItem>,
+        trackedApps: TrackedAppsStore?,
     ): AppUpdateCandidate? {
         val cnItem = runCatching { client.itemByPackage(app.packageName, cnConfig, cnAuth) }.getOrNull()
-        val globalItem = runCatching { client.itemByPackage(app.packageName, globalConfig, globalAuth) }.getOrNull()
+        var globalItem = runCatching { client.itemByPackage(app.packageName, globalConfig, globalAuth) }.getOrNull()
+        if (globalItem == null && useGlobalWebMirror) {
+            globalItem = globalMirrorCatalog[app.packageName]
+            if (globalItem == null) {
+                val trackedTarget = trackedApps?.trackedTarget(app.packageName)
+                if (trackedTarget != null) {
+                    globalItem = runCatching {
+                        client.item(trackedTarget, globalConfig, globalAuth, useGlobalWebMirror = true)
+                    }.getOrNull()
+                }
+            }
+            if (globalItem == null && cnItem == null && !app.isSystemApp &&
+                app.label.isNotBlank() && app.label != app.packageName
+            ) {
+                val query = app.label.trim().take(48)
+                val exactMatch = runCatching {
+                    client.search(query, globalConfig, nextId = 1, useGlobalWebMirror = true)
+                        .items
+                        .firstOrNull { it.packageName == app.packageName && it.versionCode > 0L }
+                }.getOrNull()
+                if (exactMatch != null) {
+                    trackedApps?.remember(exactMatch.target, StoreRegion.GLOBAL)
+                    globalItem = PublicItem(
+                        itemId = exactMatch.itemId,
+                        packageName = exactMatch.packageName,
+                        name = exactMatch.name,
+                        versionCode = exactMatch.versionCode,
+                        price = exactMatch.price,
+                        officialUrl = "${globalConfig.webStoreHost.trimEnd('/')}/${globalConfig.webRegion}/detail/1/${exactMatch.itemId}",
+                        region = StoreRegion.GLOBAL,
+                        iconUrl = exactMatch.iconUrl,
+                        coverUrl = exactMatch.coverUrl,
+                        summary = exactMatch.summary,
+                        publisher = exactMatch.publisher,
+                        genres = exactMatch.genres,
+                        appVersion = exactMatch.appVersion,
+                        currency = exactMatch.currency,
+                        score = exactMatch.score,
+                        entitlementStatus = null,
+                        offerExists = true,
+                    )
+                }
+            }
+        }
         val chosen = pickBestStoreItem(
             installedVersionCode = app.versionCode,
             preferredRegion = app.preferredRegion ?: activeRegion,

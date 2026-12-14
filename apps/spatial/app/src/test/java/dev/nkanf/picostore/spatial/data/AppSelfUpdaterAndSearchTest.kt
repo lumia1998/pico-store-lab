@@ -219,6 +219,48 @@ class AppSelfUpdaterAndSearchTest {
         assertEquals("https://cdn.picovr.com/roller.apk", info.url)
     }
 
+    @Test
+    fun localUpdateScannerMatchesGeoBlockedRealityAppsViaMirrorCatalogAndSearch() {
+        val catalogJson = """
+            {"items":[{"itemId":"7200001","packageName":"com.nextgenreality.GunClubVR","name":"枪械俱乐部","versionCode":315,"appVersion":"1.9","price":"19.99","currency":"USD"}],"total":1}
+        """.trimIndent()
+        val searchJson = """
+            {"items":[{"itemId":"7200002","packageName":"com.hidden.reality.series","name":"Reality Series VR","versionCode":42,"price":"0","currency":"USD"}],"nextId":null}
+        """.trimIndent()
+        var catalogCalls = 0
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/apps") -> {
+                        catalogCalls++
+                        StoreResponse(200, catalogJson)
+                    }
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search") -> StoreResponse(200, searchJson)
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val checker = CrossRegionUpdateChecker(client)
+        val installed = listOf(
+            InstalledAppInfo("com.nextgenreality.GunClubVR", "Gun Club VR", 300L, "1.8", false),
+            InstalledAppInfo("com.hidden.reality.series", "Reality Series VR", 40L, "1.0", false),
+            InstalledAppInfo("com.local.unlisted.tool", "Local Tool", 1L, "1.0", false),
+        )
+        val summary = checker.scanUpdates(
+            installedApps = installed,
+            device = PicoDevice.PICO_4_ULTRA,
+            activeRegion = StoreRegion.CN,
+            cnAuth = null,
+            globalAuth = null,
+            useGlobalWebMirror = true,
+        )
+        assertEquals(1, catalogCalls)
+        assertEquals(2, summary.updates.size)
+        assertEquals(setOf("com.nextgenreality.GunClubVR", "com.hidden.reality.series"), summary.updates.map { it.installed.packageName }.toSet())
+        assertEquals(listOf("com.local.unlisted.tool"), summary.unmatchedInstalled.map { it.packageName })
+    }
+
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =
         object : HttpURLConnection(URL(url)) {
             override fun connect() {}
