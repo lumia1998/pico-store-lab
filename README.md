@@ -10,8 +10,8 @@
 
 Extended from [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab), this fork adds **two standalone native 2D VR headset store apps (PSP Edition & P4 Series Edition)** with **simultaneous China + Global dual-region login**, instant storefront switching, built-in web purchasing for paid apps, and a **local app cross-region update center**.
 
-- **PICO Space Pro (PICO OS 6)**: install `pico-store-psp-os6-v0.1.0.apk` (pure PICO SpatialUI glass panel & hover effects).
-- **PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)**: install `pico-store-p4-series-os5-v0.1.0.apk` (**zero-blur** lightweight dark landscape UI for smooth VR rendering).
+- **PICO Space Pro (PICO OS 6)**: install `pico-store-psp-os6-v0.1.1.apk` (pure PICO SpatialUI glass panel & hover effects).
+- **PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)**: install `pico-store-p4-series-os5-v0.1.1.apk` (**zero-blur** lightweight dark landscape UI for smooth VR rendering).
 - Also retains the website, desktop app (Windows / macOS / Linux), and TypeScript / Python / Rust / Kotlin SDKs.
 
 > **Fallback tip**: If a specific app **cannot be downloaded or installed directly in the VR client** (due to account risk control, region restrictions, or needing Matrix international sign-in adaptation), please use the original upstream web storefront at **[https://pico.kanglives.top/en/](https://pico.kanglives.top/en/)** to download the APK and install it manually (see the [installation guide](https://pico.kanglives.top/en/guides/install-global-apps/)).
@@ -67,8 +67,8 @@ Browse both storefronts, stay signed in to China and Global accounts simultaneou
 
 | Edition | Target Headset / OS | Package Name | UI & Rendering | Download |
 | --- | --- | --- | --- | --- |
-| **PSP Edition** ([docs](apps/spatial/README.md)) | PICO Space Pro (PICO OS 6 / Android 15+, `minSdk 35`) | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + pure SpatialUI glass panels & hover feedback | [pico-store-psp-os6-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.0.apk) |
-| **P4 Series Edition** ([docs](apps/p4-series/README.md)) | PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5 / Android 10+, `minSdk 29`) | `dev.nkanf.picostore.p4` | **Zero-blur** dark widescreen 2D UI with minimal GPU overhead | [pico-store-p4-series-os5-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.0.apk) |
+| **PSP Edition** ([docs](apps/spatial/README.md)) | PICO Space Pro (PICO OS 6 / Android 15+, `minSdk 35`) | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + pure SpatialUI glass panels & hover feedback | [pico-store-psp-os6-v0.1.1.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.1.apk) |
+| **P4 Series Edition** ([docs](apps/p4-series/README.md)) | PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5 / Android 10+, `minSdk 29`) | `dev.nkanf.picostore.p4` | **Zero-blur** dark widescreen 2D UI with minimal GPU overhead | [pico-store-p4-series-os5-v0.1.1.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.1.apk) |
 
 **Highlights:**
 
@@ -76,6 +76,8 @@ Browse both storefronts, stay signed in to China and Global accounts simultaneou
 - **Native OTP + Official Web SSO fallback**: Global supports native email OTP; China supports native SMS OTP plus one-click built-in official WebView SSO when risk control (error 7 / 16) triggers, capturing and verifying the session automatically.
 - **Web store purchase for paid apps**: Paid unowned apps open the official web store inside an embedded cookie-synced window, with an external browser-only fallback (avoiding China native store App-Link hijacking) and automatic ownership refresh upon returning.
 - **Cross-region local app update center**: Scans installed third-party apps on the headset, queries both China and Global catalogs for newer versions, and updates them with one click.
+- **Global search web mirror**: Enabled by default on Global search (toggleable in the Discover bar) so headsets on Mainland China IPs without VPN still see the full overseas search results (e.g., Epic Roller Coasters VR), with automatic fallback to authenticated PICO search.
+- **Built-in self-updater with Mainland China acceleration**: Silently checks for new client releases on startup and offers one-click in-app upgrade in the Updates tab via multi-tier CDNs (`jsDelivr`, `gh-proxy.com`, `ghfast.top`, `hk.gh-proxy.com`, `v6.gh-proxy.com`, plus GitHub direct fallback) with mandatory **SHA-256 + APK archive** verification.
 - **Hardened APK download & integrity checks**: Forces `Accept-Encoding: identity`, retries truncated HTTP `Content-Length` transfers, verifies real `ZipFile` + `AndroidManifest.xml` readability (tolerating stale PICO CDN metadata instead of false-failing as corrupted), checks free storage before downloading, writes with `fd.sync()` + atomic rename, and removes strict metadata package-name binding on `PackageInstaller` sessions.
 
 **Installation & Usage:**
@@ -84,9 +86,9 @@ Browse both storefronts, stay signed in to China and Global accounts simultaneou
    ```sh
    adb devices                                      # accept the USB debugging prompt in the headset
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.0.apk
+   adb install -r pico-store-psp-os6-v0.1.1.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.0.apk
+   adb install -r pico-store-p4-series-os5-v0.1.1.apk
    ```
 2. **Launch** the app from **Unknown Sources** in your headset's app library.
 3. **Sign in to both regions simultaneously**:

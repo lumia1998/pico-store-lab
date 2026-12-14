@@ -1,0 +1,22 @@
+{
+  "tag": "vr-v0.1.1",
+  "versionName": "0.1.1",
+  "versionCode": 2,
+  "publishedAt": "2026-12-14T17:18:00+08:00",
+  "notes": "1. 全球区搜索新增网页镜像补全（大陆直连无代理也能搜到疯狂过山车 VR 等全部海外应用，支持开关切换与自动回退）；2. 搜索与目录浏览自动携带已登录账号鉴权，并修复搜索翻页 next_id 参数；3. 客户端内置版本检测与一键升级，默认优先大陆加速节点（jsDelivr / gh-proxy / ghfast），支持线路切换与 SHA-256 + APK 结构双重校验。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.1",
+  "assets": {
+    "psp": {
+      "fileName": "pico-store-psp-os6-v0.1.1.apk",
+      "size": 34944318,
+      "sha256": "29eabca79797081fa088271509fe4fb8da45ad3961bad8b474057ebf011e6047",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.1/pico-store-psp-os6-v0.1.1.apk"
+    },
+    "p4": {
+      "fileName": "pico-store-p4-series-os5-v0.1.1.apk",
+      "size": 23214588,
+      "sha256": "c6cbcbe72510b1dc8c77697fe36238ea9229bb35db9b85777f849610a2ba146b",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.1/pico-store-p4-series-os5-v0.1.1.apk"
+    }
+  }
+}

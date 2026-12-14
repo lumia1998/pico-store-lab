@@ -1,21 +1,27 @@
 package dev.nkanf.picostore.p4.state
 
 import android.content.Context
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.nkanf.picostore.p4.BuildConfig
+import dev.nkanf.picostore.p4.data.AppSelfUpdater
 import dev.nkanf.picostore.p4.data.AppUpdateCandidate
 import dev.nkanf.picostore.p4.data.CrossRegionUpdateChecker
 import dev.nkanf.picostore.p4.data.DualAccountStore
 import dev.nkanf.picostore.p4.data.InstalledAppInfo
 import dev.nkanf.picostore.p4.data.LocalAppScanner
 import dev.nkanf.picostore.p4.data.LoginMethod
+import dev.nkanf.picostore.p4.data.SelfUpdateCheckResult
 import dev.nkanf.picostore.p4.data.SignedInAccount
 import dev.nkanf.picostore.p4.data.SpatialInstaller
 import dev.nkanf.picostore.p4.data.StoreImageLoader
 import dev.nkanf.picostore.p4.data.TrackedAppsStore
+import dev.nkanf.picostore.p4.data.UpdateMirrorMode
+import java.io.File
 import dev.nkanf.picostore.p4.platform.SsoWebLoginActivity
 import dev.nkanf.picostore.p4.platform.StoreWebPurchaseActivity
 import dev.nkanf.picostore.p4.sdk.CnSmsTicket
@@ -76,7 +82,18 @@ class SpatialStoreController(context: Context) {
     private val trackedApps = TrackedAppsStore(appContext)
     private val scanner = LocalAppScanner(appContext, trackedApps)
     private val updateChecker = CrossRegionUpdateChecker(client)
+    private val selfUpdater = AppSelfUpdater(
+        directory = File(
+            appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir,
+            "pico-store-self-updates",
+        ),
+        editionKey = "p4",
+        assetPrefix = "pico-store-p4-series-os5-",
+    )
     val imageLoader = StoreImageLoader(appContext)
+    val appVersionName: String = BuildConfig.VERSION_NAME
+    val appVersionCode: Int = BuildConfig.VERSION_CODE
+    val appEditionLabel: String = "P4 Series 轻量化版 (PICO OS 5)"
 
     private val installer = SpatialInstaller(
         context = appContext,
@@ -130,6 +147,9 @@ class SpatialStoreController(context: Context) {
     var searchQuery by mutableStateOf("")
     var submittedSearch by mutableStateOf("")
         private set
+    var useGlobalSearchMirror by mutableStateOf(prefs.getBoolean("use_global_search_mirror", true))
+        private set
+    private var searchNextId: Int? = null
     var priceFilter by mutableStateOf(PriceFilter.ALL)
         private set
     var catalogLoading by mutableStateOf(false)
@@ -174,6 +194,18 @@ class SpatialStoreController(context: Context) {
     var hasScannedUpdates by mutableStateOf(false)
         private set
 
+    // Built-in client self-update state (China accelerated mirrors + GitHub direct)
+    var selfUpdateMirrorMode by mutableStateOf(
+        UpdateMirrorMode.fromWireName(prefs.getString("self_update_mirror_mode", UpdateMirrorMode.CHINA_MIRROR_FIRST.wireName)),
+    )
+        private set
+    var selfUpdateChecking by mutableStateOf(false)
+        private set
+    var selfUpdateResult by mutableStateOf<SelfUpdateCheckResult?>(null)
+        private set
+    var selfUpdateError by mutableStateOf<String?>(null)
+        private set
+
     // Download & install state
     var downloadTask by mutableStateOf<DownloadTaskState?>(null)
         private set
@@ -191,6 +223,7 @@ class SpatialStoreController(context: Context) {
         restoreFavorites()
         refreshInstalledSnapshot()
         loadActiveRegionCatalog(forceRefresh = false)
+        checkAppSelfUpdate(silent = true)
     }
 
     private fun postMain(block: () -> Unit) {
@@ -228,6 +261,7 @@ class SpatialStoreController(context: Context) {
         selectedDetail = null
         submittedSearch = ""
         searchQuery = ""
+        searchNextId = null
         loadActiveRegionCatalog(forceRefresh = false)
     }
 
@@ -236,7 +270,123 @@ class SpatialStoreController(context: Context) {
         activeDevice = device
         prefs.edit().putString("device", device.code).apply()
         selectedDetail = null
-        loadActiveRegionCatalog(forceRefresh = true)
+        if (submittedSearch.isNotBlank()) {
+            submitSearch(submittedSearch)
+        } else {
+            loadActiveRegionCatalog(forceRefresh = true)
+        }
+    }
+
+    fun toggleGlobalSearchMirror() {
+        useGlobalSearchMirror = !useGlobalSearchMirror
+        prefs.edit().putBoolean("use_global_search_mirror", useGlobalSearchMirror).apply()
+        val label = if (useGlobalSearchMirror) {
+            "已开启全球搜索镜像补全（大陆直连也可搜全海外应用）"
+        } else {
+            "已切换为全球直连搜索（依赖当前网络/账号地区）"
+        }
+        showBanner(label, isError = false)
+        if (activeRegion == StoreRegion.GLOBAL && submittedSearch.isNotBlank()) {
+            submitSearch(submittedSearch)
+        }
+    }
+
+    fun selectSelfUpdateMirrorMode(mode: UpdateMirrorMode) {
+        if (selfUpdateMirrorMode == mode) return
+        selfUpdateMirrorMode = mode
+        prefs.edit().putString("self_update_mirror_mode", mode.wireName).apply()
+        showBanner("客户端更新线路已切换为：${mode.labelZh}", isError = false)
+    }
+
+    fun checkAppSelfUpdate(silent: Boolean = false) {
+        if (selfUpdateChecking) return
+        selfUpdateChecking = true
+        selfUpdateError = null
+        val mode = selfUpdateMirrorMode
+        updateWorker.execute {
+            val result = runCatching {
+                selfUpdater.checkForUpdate(
+                    currentVersionName = appVersionName,
+                    currentVersionCode = appVersionCode,
+                    mirrorMode = mode,
+                )
+            }
+            postMain {
+                selfUpdateChecking = false
+                result.onSuccess { check ->
+                    selfUpdateResult = check
+                    selfUpdateError = null
+                    if (check.hasUpdate) {
+                        showBanner(
+                            "发现客户端新版本 v${check.latest.versionName}（来源：${check.latest.sourceLabel}），可前往「更新」页一键升级",
+                            isError = false,
+                        )
+                    } else if (!silent) {
+                        showBanner(
+                            "当前已是最新版本 v$appVersionName（已通过 ${check.latest.sourceLabel} 校验）",
+                            isError = false,
+                        )
+                    }
+                }.onFailure { err ->
+                    selfUpdateError = err.message ?: "检查更新失败"
+                    if (!silent) {
+                        showBanner("检查客户端更新失败：${err.message ?: "请检查网络"}", isError = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallSelfUpdate() {
+        val release = selfUpdateResult?.latest
+        if (release == null) {
+            checkAppSelfUpdate(silent = false)
+            return
+        }
+        if (!installer.canInstallPackages()) {
+            showInstallPermissionDialog = true
+            return
+        }
+        if (downloadTask?.isActive == true) {
+            showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
+            return
+        }
+        val mode = selfUpdateMirrorMode
+        downloadTask = DownloadTaskState(
+            appName = "$appEditionLabel v${release.versionName}",
+            packageName = appContext.packageName,
+            region = activeRegion,
+            phaseLabel = "正在连接${mode.labelZh}下载客户端更新...",
+            receivedBytes = 0L,
+            totalBytes = release.sizeBytes.takeIf { it > 0L },
+        )
+        downloadWorker.execute {
+            try {
+                val apkFile = selfUpdater.downloadUpdateApk(release, mode) { mirrorLabel, received, total ->
+                    postMain {
+                        downloadTask = downloadTask?.copy(
+                            phaseLabel = "正在通过 $mirrorLabel 下载并校验 SHA-256...",
+                            receivedBytes = received,
+                            totalBytes = total ?: release.sizeBytes.takeIf { it > 0L },
+                        )
+                    }
+                }
+                val finalSize = apkFile.length().takeIf { it > 0L } ?: release.sizeBytes
+                postMain {
+                    downloadTask = downloadTask?.copy(
+                        phaseLabel = "校验通过，正在调起系统安装器升级客户端...",
+                        receivedBytes = finalSize,
+                        totalBytes = finalSize,
+                    )
+                }
+                installer.installApk(apkFile, appContext.packageName)
+            } catch (error: Exception) {
+                postMain {
+                    downloadTask = null
+                    showBanner("客户端更新失败：${error.message ?: "请稍后重试"}", isError = true)
+                }
+            }
+        }
     }
 
     fun selectPriceFilter(filter: PriceFilter) {
@@ -314,8 +464,12 @@ class SpatialStoreController(context: Context) {
         catalogLoading = true
         catalogError = null
         catalogPage = 1
+        searchNextId = null
+        val auth = accountFor(region)?.auth
         catalogWorker.execute {
-            val result = runCatching { client.browseCatalog(StoreConfig.forRegion(region, device), page = 1, size = 36) }
+            val result = runCatching {
+                client.browseCatalog(StoreConfig.forRegion(region, device), page = 1, size = 36, auth = auth)
+            }
             postMain {
                 if (activeRegion != region || activeDevice != device) return@postMain
                 catalogLoading = false
@@ -341,24 +495,38 @@ class SpatialStoreController(context: Context) {
         val device = activeDevice
         val nextPage = catalogPage + 1
         val query = submittedSearch
+        val nextCursor = searchNextId
+        val auth = accountFor(region)?.auth
+        val useMirror = useGlobalSearchMirror
+        if (query.isNotBlank() && nextCursor == null) {
+            catalogHasMore = false
+            return
+        }
         catalogLoading = true
         catalogWorker.execute {
             val result = runCatching {
                 val cfg = StoreConfig.forRegion(region, device)
                 if (query.isBlank()) {
-                    val page = client.browseCatalog(cfg, page = nextPage, size = 36)
-                    page.items to page.hasMore
+                    val page = client.browseCatalog(cfg, page = nextPage, size = 36, auth = auth)
+                    Triple(page.items, page.hasMore, null as Int?)
                 } else {
-                    val page = client.search(query, cfg, nextId = nextPage)
-                    page.items to (page.nextId != null)
+                    val page = client.search(
+                        word = query,
+                        config = cfg,
+                        nextId = nextCursor ?: nextPage,
+                        auth = auth,
+                        useGlobalWebMirror = useMirror,
+                    )
+                    Triple(page.items, page.nextId != null, page.nextId)
                 }
             }
             postMain {
                 if (activeRegion != region || activeDevice != device || submittedSearch != query) return@postMain
                 catalogLoading = false
-                result.onSuccess { (items, hasMore) ->
+                result.onSuccess { (items, hasMore, nextIdVal) ->
                     catalogApps = mergeUnique(catalogApps, items)
                     catalogPage = nextPage
+                    searchNextId = nextIdVal
                     catalogHasMore = hasMore
                 }.onFailure { err ->
                     showBanner(err.message ?: "加载更多失败", isError = true)
@@ -372,23 +540,36 @@ class SpatialStoreController(context: Context) {
         searchQuery = trimmed
         submittedSearch = trimmed
         selectedDetail = null
+        searchNextId = null
         if (trimmed.isEmpty()) {
             loadActiveRegionCatalog(forceRefresh = false)
             return
         }
         val region = activeRegion
         val device = activeDevice
+        val auth = accountFor(region)?.auth
+        val useMirror = useGlobalSearchMirror
         catalogLoading = true
         catalogError = null
         catalogWorker.execute {
-            val result = runCatching { client.search(trimmed, StoreConfig.forRegion(region, device), nextId = 1) }
+            val result = runCatching {
+                client.search(
+                    word = trimmed,
+                    config = StoreConfig.forRegion(region, device),
+                    nextId = 1,
+                    auth = auth,
+                    useGlobalWebMirror = useMirror,
+                )
+            }
             postMain {
                 if (activeRegion != region || activeDevice != device) return@postMain
                 catalogLoading = false
                 result.onSuccess { page ->
                     catalogApps = page.items
                     catalogPage = 1
+                    searchNextId = page.nextId
                     catalogHasMore = page.nextId != null
+                    catalogRevision++
                     catalogError = null
                 }.onFailure { err ->
                     catalogError = err.message ?: "搜索失败"

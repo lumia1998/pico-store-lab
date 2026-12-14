@@ -137,17 +137,80 @@ object DualRegionProtocol {
         )
     }
 
-    fun searchRequest(word: String, config: StoreConfig, nextId: Int = 1, size: Int = 20): RequestSpec {
+    const val WEB_MIRROR_HOST = "https://pico.kanglives.top"
+
+    fun searchRequest(
+        word: String,
+        config: StoreConfig,
+        nextId: Int = 1,
+        size: Int = 20,
+        auth: PicoAuth? = null,
+    ): RequestSpec {
         require(word.isNotBlank() && word.length <= 100) { "search word required" }
         val body = JSONObject()
             .put("word", word.trim())
             .put("pageable", JSONObject().put("next_id", nextId).put("size", size))
         return RequestSpec(
-            url = storeUrl("/api/app/v2/search/aggregation", config),
+            url = storeUrl("/api/app/v2/search/aggregation", config, uid = auth?.uid ?: "0"),
             method = "POST",
-            headers = storeHeaders(config),
+            headers = storeHeaders(config, auth),
             body = body.toString(),
         )
+    }
+
+    fun webMirrorSearchRequest(word: String, config: StoreConfig): RequestSpec {
+        require(word.isNotBlank() && word.length <= 100) { "search word required" }
+        val query = linkedMapOf(
+            "region" to config.region.wireName,
+            "device" to config.deviceName,
+            "q" to word.trim(),
+            "lang" to config.language,
+        ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/search?$query",
+            method = "GET",
+            headers = mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to "PicoStoreVR/0.1.1",
+            ),
+        )
+    }
+
+    fun parseWebMirrorSearchResults(text: String, region: StoreRegion): SearchPage {
+        val root = JSONObject(text)
+        val rawItems = root.optJSONArray("items") ?: return SearchPage(emptyList(), null)
+        val seen = linkedSetOf<String>()
+        val results = mutableListOf<StoreAppSummary>()
+        for (i in 0 until rawItems.length()) {
+            val item = rawItems.optJSONObject(i) ?: continue
+            val itemId = item.opt("itemId")?.toString().orEmpty()
+            val packageName = item.optString("packageName")
+            if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+                !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+                !seen.add(itemId)
+            ) continue
+            val icon = imageUrl(item.optString("iconUrl"))
+            val cover = imageUrl(item.optString("coverUrl"))
+            val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            results += StoreAppSummary(
+                itemId = itemId,
+                packageName = packageName,
+                name = item.optString("name", packageName).ifBlank { packageName },
+                versionCode = item.optLong("versionCode", 0L),
+                appVersion = item.optString("appVersion"),
+                price = item.opt("price")?.toString().orEmpty(),
+                currency = item.optString("currency"),
+                iconUrl = icon,
+                coverUrl = cover,
+                summary = item.optString("summary"),
+                publisher = item.optString("publisher"),
+                genres = item.optString("genres"),
+                score = score,
+                region = region,
+            )
+        }
+        val nextId = root.optInt("nextId", -1).takeIf { !root.isNull("nextId") && it > 0 }
+        return SearchPage(results, nextId)
     }
 
     fun parseSearchResults(text: String, region: StoreRegion): SearchPage {
@@ -202,15 +265,21 @@ object DualRegionProtocol {
         return SearchPage(results, nextId)
     }
 
-    fun sectionRequest(sectionId: Int, config: StoreConfig, page: Int = 1, size: Int = 50): RequestSpec {
+    fun sectionRequest(
+        sectionId: Int,
+        config: StoreConfig,
+        page: Int = 1,
+        size: Int = 50,
+        auth: PicoAuth? = null,
+    ): RequestSpec {
         require(sectionId > 0 && page in 1..100 && size in 1..100) { "invalid section request" }
         val body = JSONObject()
             .put("section_id", sectionId)
             .put("pageable", JSONObject().put("page", page).put("size", size))
         return RequestSpec(
-            url = storeUrl("/api/app/v1/section/info", config),
+            url = storeUrl("/api/app/v1/section/info", config, uid = auth?.uid ?: "0"),
             method = "POST",
-            headers = storeHeaders(config),
+            headers = storeHeaders(config, auth),
             body = body.toString(),
         )
     }

@@ -47,10 +47,12 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.TitleAlignment
 import com.pico.spatial.ui.design.TitleBar
+import com.pico.spatial.ui.design.ToggleableChip
 import com.pico.spatial.ui.design.windows.AlertDialog
 import com.pico.spatial.ui.design.windows.BasicAlertDialog
 import dev.nkanf.picostore.spatial.data.AppUpdateCandidate
 import dev.nkanf.picostore.spatial.data.SignedInAccount
+import dev.nkanf.picostore.spatial.data.UpdateMirrorMode
 import dev.nkanf.picostore.spatial.sdk.StoreRegion
 import dev.nkanf.picostore.spatial.state.SpatialStoreController
 
@@ -111,6 +113,10 @@ fun UpdatesView(controller: SpatialStoreController) {
             contentPadding = PaddingValues(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            item {
+                ClientSelfUpdateCard(controller = controller)
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -230,6 +236,98 @@ fun UpdatesView(controller: SpatialStoreController) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClientSelfUpdateCard(controller: SpatialStoreController) {
+    val check = controller.selfUpdateResult
+    val hasUpdate = check?.hasUpdate == true
+    val latest = check?.latest
+    val sizeText = latest?.sizeBytes?.takeIf { it > 0L }?.let { bytes ->
+        String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(PicoTheme.colorScheme.fillTertiary)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "客户端版本与在线升级 · ${controller.appEditionLabel}",
+                    style = PicoTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = when {
+                        controller.selfUpdateChecking -> "正在通过${controller.selfUpdateMirrorMode.labelZh}检查最新版本..."
+                        hasUpdate && latest != null -> buildString {
+                            append("发现新版本 v${latest.versionName}（${latest.tag}）")
+                            if (sizeText != null) append(" · $sizeText")
+                            append(" · 来源：${latest.sourceLabel}")
+                        }
+                        latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新 · 来源：${latest.sourceLabel}"
+                        controller.selfUpdateError != null -> "当前 v${controller.appVersionName} · 上次检测失败：${controller.selfUpdateError}"
+                        else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
+                    },
+                    style = PicoTheme.typography.bodySmall,
+                    color = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.labelSecondary,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { controller.checkAppSelfUpdate(silent = false) },
+                    enabled = !controller.selfUpdateChecking,
+                    size = ButtonDefaults.Small,
+                ) {
+                    Text(if (controller.selfUpdateChecking) "检测中..." else "检查客户端更新")
+                }
+                if (hasUpdate && latest != null) {
+                    Button(
+                        onClick = { controller.downloadAndInstallSelfUpdate() },
+                        size = ButtonDefaults.Small,
+                    ) {
+                        Text("下载并升级 v${latest.versionName}")
+                    }
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "下载线路：",
+                style = PicoTheme.typography.labelMedium,
+                color = PicoTheme.colorScheme.labelSecondary,
+            )
+            UpdateMirrorMode.entries.forEach { mode ->
+                ToggleableChip(
+                    label = { Text(mode.labelZh) },
+                    isToggleOn = controller.selfUpdateMirrorMode == mode,
+                    onClick = { controller.selectSelfUpdateMirrorMode(mode) },
+                )
+            }
+        }
+
+        if (hasUpdate && latest != null && latest.notes.isNotBlank()) {
+            Text(
+                text = latest.notes,
+                style = PicoTheme.typography.bodySmall,
+                color = PicoTheme.colorScheme.labelSecondary,
+                maxLines = 4,
+            )
         }
     }
 }

@@ -70,6 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.nkanf.picostore.p4.R
 import dev.nkanf.picostore.p4.data.AppUpdateCandidate
 import dev.nkanf.picostore.p4.data.SignedInAccount
+import dev.nkanf.picostore.p4.data.UpdateMirrorMode
 import dev.nkanf.picostore.p4.sdk.PicoDevice
 import dev.nkanf.picostore.p4.sdk.PublicItem
 import dev.nkanf.picostore.p4.sdk.StoreRegion
@@ -576,6 +577,22 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
                         )
                     }
                 }
+                if (controller.activeRegion == StoreRegion.GLOBAL) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (controller.useGlobalSearchMirror) P4Palette.AccentGreen.copy(alpha = 0.22f) else P4Palette.BgCard)
+                            .clickable { controller.toggleGlobalSearchMirror() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = if (controller.useGlobalSearchMirror) "镜像搜索: 开" else "镜像搜索: 关",
+                            color = if (controller.useGlobalSearchMirror) P4Palette.AccentGreen else P4Palette.TextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
 
@@ -939,6 +956,10 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
+                P4ClientSelfUpdateCard(controller = controller)
+            }
+
+            item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     P4StatCard("发现可更新", "${controller.availableUpdates.size}", controller.availableUpdates.isNotEmpty(), Modifier.weight(1f))
                     P4StatCard("商店已匹配（最新）", "${controller.upToDateApps.size}", false, Modifier.weight(1f))
@@ -1000,6 +1021,106 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
+    val check = controller.selfUpdateResult
+    val hasUpdate = check?.hasUpdate == true
+    val latest = check?.latest
+    val sizeText = latest?.sizeBytes?.takeIf { it > 0L }?.let { bytes ->
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = P4Palette.BgCard,
+        border = BorderStroke(1.dp, if (hasUpdate) P4Palette.AccentAmber else P4Palette.BorderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "客户端版本与在线升级 · ${controller.appEditionLabel}",
+                        color = P4Palette.TextPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = when {
+                            controller.selfUpdateChecking -> "正在通过${controller.selfUpdateMirrorMode.labelZh}检查最新版本..."
+                            hasUpdate && latest != null -> buildString {
+                                append("发现新版本 v${latest.versionName}（${latest.tag}）")
+                                if (sizeText != null) append(" · $sizeText")
+                                append(" · 来源：${latest.sourceLabel}")
+                            }
+                            latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新 · 来源：${latest.sourceLabel}"
+                            controller.selfUpdateError != null -> "当前 v${controller.appVersionName} · 检测失败：${controller.selfUpdateError}"
+                            else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
+                        },
+                        color = if (hasUpdate) P4Palette.AccentAmber else P4Palette.TextSecondary,
+                        fontSize = 12.5.sp,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { controller.checkAppSelfUpdate(silent = false) },
+                        enabled = !controller.selfUpdateChecking,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(if (controller.selfUpdateChecking) "检测中..." else "检查更新")
+                    }
+                    if (hasUpdate && latest != null) {
+                        Button(
+                            onClick = { controller.downloadAndInstallSelfUpdate() },
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("升级 v${latest.versionName}")
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("下载线路：", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+                UpdateMirrorMode.entries.forEach { mode ->
+                    val selected = controller.selfUpdateMirrorMode == mode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) P4Palette.AccentBlueSoft else P4Palette.BgCardRaised)
+                            .clickable { controller.selectSelfUpdateMirrorMode(mode) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = mode.labelZh,
+                            color = if (selected) Color.White else P4Palette.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+
+            if (hasUpdate && latest != null && latest.notes.isNotBlank()) {
+                Text(
+                    text = latest.notes,
+                    color = P4Palette.TextSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

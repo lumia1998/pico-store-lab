@@ -2,6 +2,18 @@
 
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [vr-v0.1.1] - 2026-12-14
+
+### Added
+
+- **Global web mirror search**: Global search defaults to `pico.kanglives.top/api/search` (with an on-bar toggle and automatic fallback to direct PICO search), solving IP-based geo-hiding of overseas titles such as Epic Roller Coasters VR when browsing from Mainland China without a proxy.
+- **Built-in client self-updater with Mainland China acceleration**: Added `releases/vr-latest.json` and `AppSelfUpdater` with silent startup checks and an in-app upgrade card in the Updates tab. Supports selectable **China Mirror First** (`jsDelivr`, `gh-proxy.com`, `ghfast.top`, `hk.gh-proxy.com`, `v6.gh-proxy.com`) and **GitHub Direct** modes with automatic failover plus mandatory **SHA-256 + APK ZIP** verification.
+
+### Fixed
+
+- Search and catalog browsing now carry signed-in account credentials (`uid`, `X-Tt-Token`, `Cookie`) with automatic anonymous fallback.
+- Fixed search "Load more" pagination to pass the API's `next_id` cursor instead of page index.
+
 ## [vr-v0.1.0] - 2026-12-14
 
 ### Added

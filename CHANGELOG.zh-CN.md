@@ -2,6 +2,18 @@
 
 所有重要变更遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [vr-v0.1.1] - 2026-12-14
+
+### 新增
+
+- **全球区网页镜像搜索补全（方案 B）**：全球区搜索默认通过 `pico.kanglives.top/api/search` 补全海外完整搜索结果（并在发现页提供「镜像搜索: 开/关」快捷切换，失败自动回退直连），解决大陆 IP 直连 `appstore-us.picoxr.com` 搜不到「疯狂过山车 VR」等被按 IP 隐藏应用的问题。
+- **客户端内置版本检测与大陆加速一键升级**：新增 `releases/vr-latest.json` 版本清单与 `AppSelfUpdater`；支持启动静默检测与「更新」页手动检测/升级，默认走大陆加速优先线路（`jsDelivr` Gcore/Fastly/CDN、`gh-proxy.com`、`ghfast.top`、`hk.gh-proxy.com`、`v6.gh-proxy.com` 自动轮询 + GitHub 直连回退），下载后强制校验 **SHA-256 + APK 压缩包结构** 并自动调起系统安装器完成原地升级。
+
+### 修复
+
+- 搜索与目录请求自动携带已登录账号鉴权（`uid` / `X-Tt-Token` / `Cookie`），失效时自动回退匿名。
+- 修复搜索结果「加载更多」传递页码而非 `next_id` 游标导致的翻页偏移问题。
+
 ## [vr-v0.1.0] - 2026-12-14
 
 ### 新增

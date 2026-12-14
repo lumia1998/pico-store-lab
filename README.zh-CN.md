@@ -10,8 +10,8 @@
 
 基于上游 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 扩展的第三方 PICO 应用商店工具集，现已提供**面向 PICO VR 头显的 2 个独立原生 2D 应用包（PSP 版与 P4 Series 版）**，支持**国区（CN）与国际区（Global）双账号同时登录**、一键切换商店目录、付费应用网页购买，以及**本地已装应用跨区更新检测与一键更新**。
 
-- **PICO Space Pro（PICO OS 6）用户**：直接安装 `pico-store-psp-os6-v0.1.0.apk`（原生 SpatialUI 空间玻璃面板 + 悬停高光）。
-- **PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5）用户**：直接安装 `pico-store-p4-series-os5-v0.1.0.apk`（**零毛玻璃**深邃暗夜横屏 UI，无额外实时模糊渲染开销）。
+- **PICO Space Pro（PICO OS 6）用户**：直接安装 `pico-store-psp-os6-v0.1.1.apk`（原生 SpatialUI 空间玻璃面板 + 悬停高光）。
+- **PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5）用户**：直接安装 `pico-store-p4-series-os5-v0.1.1.apk`（**零毛玻璃**深邃暗夜横屏 UI，无额外实时模糊渲染开销）。
 - 同时也保留网页端、桌面端（Windows / macOS / Linux）与 Python / TypeScript / Rust / Kotlin 多语言 SDK。
 
 > **兜底提示**：如果遇到个别应用在头显客户端内**无法下载、无法安装、触发风控限制，或需要全球登录适配（Matrix 适配）**，请直接前往原项目官方网页端 **[https://pico.kanglives.top/](https://pico.kanglives.top/)** 下载 APK 后再通过头显文件管理器或 ADB 安装（详见原项目[安装指南](https://pico.kanglives.top/guides/install-global-apps/)与[客户端下载页](https://pico.kanglives.top/download/)）。
@@ -66,8 +66,8 @@
 
 | 版本 | 适用头显 / 系统 | 包名 | 界面与渲染特点 | 下载链接 |
 | --- | --- | --- | --- | --- |
-| **PSP 版**（[源码](apps/spatial/README.md)） | PICO Space Pro（PICO OS 6 / Android 15+，`minSdk 35`） | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + 纯 SpatialUI 空间玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.0.apk) |
-| **P4 Series 版**（[源码](apps/p4-series/README.md)） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+，`minSdk 29`） | `dev.nkanf.picostore.p4` | **零毛玻璃**深邃暗夜横屏 UI，无实时模糊 GPU 开销 | [pico-store-p4-series-os5-v0.1.0.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.0.apk) |
+| **PSP 版**（[源码](apps/spatial/README.md)） | PICO Space Pro（PICO OS 6 / Android 15+，`minSdk 35`） | `dev.nkanf.picostore.spatial` | PICO Spatial SDK `6.3.4` + 纯 SpatialUI 空间玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.1.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.1.apk) |
+| **P4 Series 版**（[源码](apps/p4-series/README.md)） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+，`minSdk 29`） | `dev.nkanf.picostore.p4` | **零毛玻璃**深邃暗夜横屏 UI，无实时模糊 GPU 开销 | [pico-store-p4-series-os5-v0.1.1.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.1.apk) |
 
 **主要能力：**
 
@@ -75,6 +75,8 @@
 - **原生验证码登录 + 官方网页 SSO 兜底**：国际区支持原生邮箱验证码登录；国区支持原生短信验证码登录，若遇到国区设备风控（错误码 7 / 16），可直接点击一键打开内置官方网页 SSO 登录并自动回填会话。
 - **付费应用网页购买**：付费未购应用点击后会拉起内置官方网页商店（自动同步对应区域已登录 Cookie），并提供「仅用系统浏览器打开」规避国区原生商店 App-Link 劫持；付款返回后自动刷新入库状态。
 - **本地应用更新中心**：扫描本机已安装的第三方应用，跨国区与国际区比对商店最新版本，发现新版本后一键下载更新。
+- **全球区镜像搜索补全**：全球区默认开启镜像搜索补全（可在发现页一键开关），大陆直连无需代理也能搜出完整海外应用（例如「疯狂过山车 VR」等），且搜索与目录自动携带已登录账号鉴权。
+- **客户端内置自更新（大陆加速优先）**：启动时静默检测并在「更新」页提供一键检测与升级；检测优先走 `jsDelivr` 多 CDN + `gh-proxy` / `ghfast`（回退 GitHub Raw / API），下载自动轮询多个大陆 GitHub 镜像与直连，并强制执行 **SHA-256 + APK 结构双重校验**。
 - **APK 下载完整性加固**：强制 `Accept-Encoding: identity`、检测 HTTP `Content-Length` 截断并自动重试、校验真实 `ZipFile` 与 `AndroidManifest.xml` 完整性（容错处理 PICO CDN 滞后元数据），并移除安装会话对元数据包名的硬绑定，修复旧版客户端“下载的文件不完整或已损坏”的问题。
 
 **安装与完整使用步骤：**
@@ -84,9 +86,9 @@
    ```sh
    adb devices                                      # 在头显中同意 USB 调试授权
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.0.apk
+   adb install -r pico-store-psp-os6-v0.1.1.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.0.apk
+   adb install -r pico-store-p4-series-os5-v0.1.1.apk
    ```
 
 2. **启动应用**：在头显应用库的**未知来源**中找到并打开对应应用。

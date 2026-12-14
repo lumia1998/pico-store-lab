@@ -1,0 +1,183 @@
+package dev.nkanf.picostore.p4.data
+
+import dev.nkanf.picostore.p4.sdk.DualRegionClient
+import dev.nkanf.picostore.p4.sdk.DualRegionProtocol
+import dev.nkanf.picostore.p4.sdk.PicoAuth
+import dev.nkanf.picostore.p4.sdk.PicoDevice
+import dev.nkanf.picostore.p4.sdk.StoreConfig
+import dev.nkanf.picostore.p4.sdk.StoreRegion
+import dev.nkanf.picostore.p4.sdk.StoreResponse
+import dev.nkanf.picostore.p4.sdk.StoreTransport
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class AppSelfUpdaterAndSearchTest {
+    private val validApkBytes = buildMinimalApkBytes()
+    private val validSha256 = sha256Hex(validApkBytes)
+
+    @Test
+    fun globalSearchUsesWebMirrorFirstAndFallsBackToAuthenticatedPicoSearch() {
+        val mirrorJson = """
+            {"items":[{"itemId":"1444","packageName":"games.b4t.epicrollercoasters.pico.neo2","name":"疯狂过山车 VR","versionCode":5765,"price":"0","currency":"USD","iconUrl":null,"coverUrl":"https://zstatic.us-appstore.picovr.com/c.png","genres":"竞速","score":3.5}],"nextId":16}
+        """.trimIndent()
+        val seenUrls = mutableListOf<String>()
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                seenUrls += req.url
+                StoreResponse(200, mirrorJson)
+            },
+        )
+        val cfg = StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_ULTRA)
+        val page = client.search("疯狂过山车 VR", cfg, nextId = 1, useGlobalWebMirror = true)
+        assertEquals(1, page.items.size)
+        assertEquals("1444", page.items[0].itemId)
+        assertEquals("疯狂过山车 VR", page.items[0].name)
+        assertEquals(16, page.nextId)
+        assertTrue(seenUrls.first().startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search"))
+
+        val fallbackRequests = mutableListOf<Pair<String, Map<String, String>>>()
+        val fallbackClient = DualRegionClient(
+            StoreTransport { req, _ ->
+                fallbackRequests += req.url to req.headers
+                if (req.url.startsWith(DualRegionProtocol.WEB_MIRROR_HOST)) {
+                    throw IOException("mirror unreachable")
+                }
+                StoreResponse(
+                    200,
+                    """{"code":0,"data":{"search_list":[{"items":[{"item_id":1444,"package_name":"games.b4t.epicrollercoasters.pico.neo2","name":"疯狂过山车 VR","version_code":5765,"price":"0"}],"has_more":true,"next_id":16}]}}""",
+                )
+            },
+        )
+        val auth = PicoAuth(uid = "98765", token = "tok123", region = StoreRegion.GLOBAL)
+        val recovered = fallbackClient.search("疯狂过山车 VR", cfg, nextId = 1, auth = auth, useGlobalWebMirror = true)
+        assertEquals(1, recovered.items.size)
+        assertEquals(16, recovered.nextId)
+        val picoReq = fallbackRequests.last()
+        assertTrue(picoReq.first.contains("uid=98765"))
+        assertEquals("tok123", picoReq.second["X-Tt-Token"])
+    }
+
+    @Test
+    fun selfUpdaterChecksChinaMirrorAndFallsBackToGitHubApi() = inTempDir { dir ->
+        val calledUrls = mutableListOf<String>()
+        val apiJson = """
+            {
+              "tag_name": "vr-v0.2.0",
+              "body": "新版本说明",
+              "published_at": "2026-12-15T00:00:00Z",
+              "html_url": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.2.0",
+              "assets": [
+                {
+                  "name": "pico-store-p4-series-os5-v0.2.0.apk",
+                  "size": ${validApkBytes.size},
+                  "digest": "sha256:$validSha256",
+                  "browser_download_url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.2.0/pico-store-p4-series-os5-v0.2.0.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val updater = AppSelfUpdater(
+            directory = dir,
+            editionKey = "p4",
+            assetPrefix = "pico-store-p4-series-os5-",
+            openConnection = { url ->
+                calledUrls += url
+                if (url.contains("api.github.com")) {
+                    fakeConn(url, apiJson.toByteArray())
+                } else {
+                    fakeConn(url, ByteArray(0), status = 502)
+                }
+            },
+        )
+        val check = updater.checkForUpdate("0.1.1-p4", 2, UpdateMirrorMode.CHINA_MIRROR_FIRST)
+        assertTrue(calledUrls.first().contains("jsdelivr.net"))
+        assertTrue(check.hasUpdate)
+        assertEquals("0.2.0", check.latest.versionName)
+        assertEquals(validSha256, check.latest.sha256)
+        assertFalse(AppSelfUpdater.isNewer(2, "0.1.1", 2, "0.1.1-p4"))
+        assertTrue(AppSelfUpdater.isNewer(3, "0.1.2", 2, "0.1.1-p4"))
+    }
+
+    @Test
+    fun selfUpdaterRejectsBadMirrorAndRecoversFromNextMirrorWithSha256() = inTempDir { dir ->
+        val tried = mutableListOf<String>()
+        val release = SelfUpdateRelease(
+            tag = "vr-v0.1.2",
+            versionName = "0.1.2",
+            versionCode = 3,
+            notes = "update",
+            publishedAt = "2026-12-15",
+            releaseUrl = "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.2",
+            fileName = "pico-store-p4-series-os5-v0.1.2.apk",
+            downloadUrl = "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.2/pico-store-p4-series-os5-v0.1.2.apk",
+            sha256 = validSha256,
+            sizeBytes = validApkBytes.size.toLong(),
+            sourceLabel = "jsDelivr Gcore",
+        )
+        val updater = AppSelfUpdater(
+            directory = dir,
+            editionKey = "p4",
+            assetPrefix = "pico-store-p4-series-os5-",
+            openConnection = { url ->
+                tried += url
+                when (tried.size) {
+                    1 -> fakeConn(url, "<html>mirror error</html>".toByteArray())
+                    2 -> fakeConn(url, buildMinimalApkBytes(seed = 9))
+                    else -> fakeConn(url, validApkBytes)
+                }
+            },
+        )
+        val apk = updater.downloadUpdateApk(release, UpdateMirrorMode.CHINA_MIRROR_FIRST) { _, _, _ -> }
+        assertEquals(3, tried.size)
+        assertTrue(tried[0].startsWith("https://gh-proxy.com/"))
+        assertTrue(tried[1].startsWith("https://ghfast.top/"))
+        assertTrue(tried[2].startsWith("https://hk.gh-proxy.com/"))
+        assertArrayEquals(validApkBytes, apk.readBytes())
+    }
+
+    private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =
+        object : HttpURLConnection(URL(url)) {
+            override fun connect() {}
+            override fun disconnect() {}
+            override fun usingProxy(): Boolean = false
+            override fun getResponseCode(): Int = status
+            override fun getContentLengthLong(): Long = body.size.toLong()
+            override fun getInputStream(): InputStream = body.inputStream()
+        }
+
+    private fun inTempDir(block: (File) -> Unit) {
+        val dir = Files.createTempDirectory("pico-selfupdate-test-").toFile()
+        try {
+            block(dir)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun buildMinimalApkBytes(seed: Int = 1): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write(byteArrayOf(0x03, 0x00, 0x08, 0x00, seed.toByte(), 0x00, 0x00, 0x00))
+            zip.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}

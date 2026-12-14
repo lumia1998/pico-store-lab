@@ -180,6 +180,15 @@ fun DiscoverView(controller: SpatialStoreController) {
                         onClick = { controller.selectDevice(device) },
                     )
                 }
+                if (controller.activeRegion == StoreRegion.GLOBAL) {
+                    ToggleableChip(
+                        label = {
+                            Text(if (controller.useGlobalSearchMirror) "镜像搜索: 开" else "镜像搜索: 关")
+                        },
+                        isToggleOn = controller.useGlobalSearchMirror,
+                        onClick = { controller.toggleGlobalSearchMirror() },
+                    )
+                }
             }
         }
 

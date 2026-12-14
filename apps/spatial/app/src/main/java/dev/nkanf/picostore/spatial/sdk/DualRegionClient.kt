@@ -80,23 +80,72 @@ object HttpStoreTransport : StoreTransport {
 class DualRegionClient(
     private val transport: StoreTransport = HttpStoreTransport,
 ) {
-    fun search(word: String, config: StoreConfig, nextId: Int = 1, size: Int = 20): SearchPage =
-        DualRegionProtocol.parseSearchResults(
-            transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size), 3).body,
+    fun search(
+        word: String,
+        config: StoreConfig,
+        nextId: Int = 1,
+        size: Int = 20,
+        auth: PicoAuth? = null,
+        useGlobalWebMirror: Boolean = true,
+    ): SearchPage {
+        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror && nextId == 1) {
+            val mirrored = runCatching {
+                val resp = transport.execute(DualRegionProtocol.webMirrorSearchRequest(word, config), 1)
+                DualRegionProtocol.parseWebMirrorSearchResults(resp.body, config.region)
+            }.getOrNull()
+            if (mirrored != null && mirrored.items.isNotEmpty()) {
+                return mirrored
+            }
+        }
+        val usableAuth = auth?.takeIf { it.isUsable }
+        if (usableAuth != null) {
+            val authed = runCatching {
+                DualRegionProtocol.parseSearchResults(
+                    transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size, usableAuth), 2).body,
+                    config.region,
+                )
+            }.getOrNull()
+            if (authed != null) return authed
+        }
+        return DualRegionProtocol.parseSearchResults(
+            transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size, auth = null), 3).body,
             config.region,
         )
+    }
 
-    fun sectionPage(sectionId: Int, config: StoreConfig, page: Int = 1, size: Int = 40): SectionPage =
-        DualRegionProtocol.parseSectionPage(
-            transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size), 3).body,
+    fun sectionPage(
+        sectionId: Int,
+        config: StoreConfig,
+        page: Int = 1,
+        size: Int = 40,
+        auth: PicoAuth? = null,
+    ): SectionPage {
+        val usableAuth = auth?.takeIf { it.isUsable }
+        if (usableAuth != null) {
+            val authed = runCatching {
+                DualRegionProtocol.parseSectionPage(
+                    transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, usableAuth), 2).body,
+                    config.region,
+                )
+            }.getOrNull()
+            if (authed != null) return authed
+        }
+        return DualRegionProtocol.parseSectionPage(
+            transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, auth = null), 3).body,
             config.region,
         )
+    }
 
-    fun browseCatalog(config: StoreConfig, page: Int = 1, size: Int = 36): SectionPage {
+    fun browseCatalog(
+        config: StoreConfig,
+        page: Int = 1,
+        size: Int = 36,
+        auth: PicoAuth? = null,
+    ): SectionPage {
         val merged = linkedMapOf<String, StoreAppSummary>()
         var hasMore = false
         for (sectionId in config.sectionIds) {
-            val result = sectionPage(sectionId, config, page = page, size = size)
+            val result = sectionPage(sectionId, config, page = page, size = size, auth = auth)
             result.items.forEach { merged.putIfAbsent(it.itemId, it) }
             if (result.hasMore) hasMore = true
         }
