@@ -6,13 +6,15 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-b13a22.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/lumia1998/pico-store-lab?include_prereleases\&color=b13a22)](https://github.com/lumia1998/pico-store-lab/releases)
 
-[简体中文](README.zh-CN.md) · [VR Headset Releases](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 Edition](apps/spatial/README.md) · [P4 Series OS 5 Edition](apps/p4-series/README.md)
+[简体中文](README.zh-CN.md) · [VR Headset Releases](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 Edition](apps/spatial/README.md) · [P4 Series OS 5 Edition](apps/p4-series/README.md) · [Original Web Store (Fallback)](https://pico.kanglives.top/en/)
 
 Extended from [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab), this fork adds **two standalone native 2D VR headset store apps (PSP Edition & P4 Series Edition)** with **simultaneous China + Global dual-region login**, instant storefront switching, built-in web purchasing for paid apps, and a **local app cross-region update center**.
 
 - **PICO Space Pro (PICO OS 6)**: install `pico-store-psp-os6-v0.1.0.apk` (pure PICO SpatialUI glass panel & hover effects).
 - **PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)**: install `pico-store-p4-series-os5-v0.1.0.apk` (**zero-blur** lightweight dark landscape UI for smooth VR rendering).
 - Also retains the website, desktop app (Windows / macOS / Linux), and TypeScript / Python / Rust / Kotlin SDKs.
+
+> **Fallback tip**: If a specific app **cannot be downloaded or installed directly in the VR client** (due to account risk control, region restrictions, or needing Matrix international sign-in adaptation), please use the original upstream web storefront at **[https://pico.kanglives.top/en/](https://pico.kanglives.top/en/)** to download the APK and install it manually (see the [installation guide](https://pico.kanglives.top/en/guides/install-global-apps/)).
 
 **[VRChat for PICO](https://pico.kanglives.top/en/apps/vrchat/)** · **[YouTube VR for PICO](https://pico.kanglives.top/en/apps/youtube-vr/)** · **[Virtual Desktop for PICO](https://pico.kanglives.top/en/apps/virtual-desktop/)** · [Browse all apps](https://pico.kanglives.top/en/)
 
@@ -76,9 +78,9 @@ Browse both storefronts, stay signed in to China and Global accounts simultaneou
 - **Cross-region local app update center**: Scans installed third-party apps on the headset, queries both China and Global catalogs for newer versions, and updates them with one click.
 - **Hardened APK download & integrity checks**: Forces `Accept-Encoding: identity`, retries truncated HTTP `Content-Length` transfers, verifies real `ZipFile` + `AndroidManifest.xml` readability (tolerating stale PICO CDN metadata instead of false-failing as corrupted), checks free storage before downloading, writes with `fd.sync()` + atomic rename, and removes strict metadata package-name binding on `PackageInstaller` sessions.
 
-**Installation:**
+**Installation & Usage:**
 
-1. Open the downloaded APK with your headset's file manager, or install via ADB:
+1. **Install the matching APK** via your headset's file manager or ADB:
    ```sh
    adb devices                                      # accept the USB debugging prompt in the headset
    # PICO Space Pro (PICO OS 6)
@@ -86,10 +88,47 @@ Browse both storefronts, stay signed in to China and Global accounts simultaneou
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
    adb install -r pico-store-p4-series-os5-v0.1.0.apk
    ```
-2. Launch the app from **Unknown Sources** in your headset's app library.
-3. Open the **Accounts** tab to sign in to your China and/or Global PICO account(s).
-4. Click **Get & Install** for free or owned apps (grant install-unknown-apps permission on first use), or open the web store for paid apps and return to download immediately after checkout.
-5. Open the **Updates** tab and click **Scan Updates** to check and update installed apps across both regions.
+2. **Launch** the app from **Unknown Sources** in your headset's app library.
+3. **Sign in to both regions simultaneously**:
+   - Open the **Accounts** tab.
+   - **Global account**: enter your PICO Global email → tap **Send code** → enter the verification code and sign in (official Web SSO is also supported).
+   - **China account**: enter your mobile number and SMS code; if PICO risk control (error 7 / 16) blocks direct SMS login, tap **Official Web SSO Login** to complete verification inside the built-in official page and auto-capture the session.
+   - China and Global sessions are stored independently and stay active at the same time.
+4. **Switch regions, headset profiles, search & favorite**:
+   - Use the top bar to switch between **China / Global** storefronts and target headset catalogs (`PICO Space Pro`, `PICO 4 Ultra`, `PICO 4 Pro`, `PICO 4`, `Neo3`).
+   - Filter by keyword and **All / Free / Paid** price; bookmarked apps from both regions appear in **Favorites**.
+5. **Download, install & purchase paid apps**:
+   - **Free / owned apps**: open the detail view and tap **Get & Install** (grant install-unknown-apps permission when prompted). The app downloads, verifies archive integrity, and launches the system installer.
+   - **Paid unowned apps**: tap **Purchase on Web Store** to open the embedded cookie-synced official web store (or use **Open in System Browser** to avoid China native store App-Link hijacking). Ownership refreshes automatically when you return.
+6. **Check & update locally installed apps**:
+   - Open the **Updates** tab and tap **Scan Updates** to match installed third-party apps across both China and Global storefronts and update them in one click.
+
+> **Fallback when an app cannot be downloaded or installed**:
+> If a specific app fails to download/install inside the VR client (for example due to risk control, regional restrictions, or requiring Matrix sign-in adaptation), please visit the original upstream web storefront at **[https://pico.kanglives.top/en/](https://pico.kanglives.top/en/)** to download the APK and install it via your headset's file manager or ADB.
+
+#### UI Gallery — PSP Edition (PICO Space Pro / PICO OS 6 Spatial Glass)
+
+| China Discover | Free Filter | App Detail |
+| --- | --- | --- |
+| ![PSP China Discover](assets/screenshots/vr/01_cn_discover.webp) | ![PSP Free Filter](assets/screenshots/vr/02_cn_free_filter.webp) | ![PSP App Detail](assets/screenshots/vr/03_app_detail.webp) |
+
+| Quick Login Prompt | Global Discover | Cross-Region Favorites |
+| --- | --- | --- |
+| ![PSP Quick Login](assets/screenshots/vr/04_quick_login_dialog.webp) | ![PSP Global Discover](assets/screenshots/vr/05_global_discover.webp) | ![PSP Favorites](assets/screenshots/vr/06_favorites.webp) |
+
+| Cross-Region Updates Center | Dual-Region Accounts | China Built-in Web SSO |
+| --- | --- | --- |
+| ![PSP Updates Center](assets/screenshots/vr/07_updates_center.webp) | ![PSP Dual Accounts](assets/screenshots/vr/08_dual_accounts.webp) | ![PSP China Web SSO](assets/screenshots/vr/09_cn_official_web_sso.webp) |
+
+#### UI Gallery — P4 Series Edition (PICO 4 / 4 Pro / 4 Ultra / Neo3 Zero-Blur)
+
+| China Discover (Zero-Blur Dark) | Global Discover |
+| --- | --- |
+| ![P4 China Discover](assets/screenshots/vr/10_p4_cn_discover.webp) | ![P4 Global Discover](assets/screenshots/vr/11_p4_global_discover.webp) |
+
+| Dual-Region Accounts | Cross-Region Updates Center |
+| --- | --- |
+| ![P4 Dual Accounts](assets/screenshots/vr/12_p4_dual_accounts.webp) | ![P4 Updates Center](assets/screenshots/vr/13_p4_updates_center.webp) |
 
 ### 3. Desktop app for Windows, macOS, and Linux
 

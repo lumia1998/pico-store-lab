@@ -21,6 +21,25 @@
 - **本地应用更新中心**：扫描本机已安装第三方应用，跨国区与国际区检测最新版本并一键更新。
 - **APK 下载完整性加固**：强制 `Accept-Encoding: identity`、`Content-Length` 截断自动重试、`ZipFile` + `AndroidManifest.xml` 真完整性校验（兼容 PICO CDN 滞后元数据）、可用空间检查、原子落盘及兼容 Android 10–14 的 `PackageInstaller` 安装。
 
+## 界面截图
+
+| 国区发现页（零毛玻璃暗夜横屏） | 国际区发现页 |
+| --- | --- |
+| ![国区发现页](../../assets/screenshots/vr/10_p4_cn_discover.webp) | ![国际区发现页](../../assets/screenshots/vr/11_p4_global_discover.webp) |
+
+| 双区账号中心 | 本地应用更新中心 |
+| --- | --- |
+| ![双区账号中心](../../assets/screenshots/vr/12_p4_dual_accounts.webp) | ![本地应用更新中心](../../assets/screenshots/vr/13_p4_updates_center.webp) |
+
+## 使用说明
+
+1. 从 [GitHub Release](https://github.com/lumia1998/pico-store-lab/releases/latest) 下载 `pico-store-p4-series-os5-v0.1.0.apk` 并安装到 PICO 4 / 4 Pro / 4 Ultra / Neo3。
+2. 在 **双区账号** 页分别登录中国区（手机号短信或内置官方网页 SSO）和国际区（邮箱验证码），双区会话独立加密保存，可同时在线。
+3. 在 **发现** 页顶部切换区域与头显档案；免费或已购应用点击 **获取并安装**，付费应用点击 **前往网页商店购买**（支持“仅用系统浏览器打开”），完成付款返回后自动刷新购买状态。
+4. 在 **更新** 页点击 **扫描更新**，自动跨区检测并更新本机已装应用。
+
+> **兜底下载**：如遇到个别应用在客户端内无法下载或安装失败，请前往原项目网页端 **[https://pico.kanglives.top/](https://pico.kanglives.top/)** 下载 APK 后手动安装。
+
 ## 构建与测试
 
 需要 JDK 21 与 Android SDK Platform 35：

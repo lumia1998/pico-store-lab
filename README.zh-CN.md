@@ -6,13 +6,15 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-b13a22.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/lumia1998/pico-store-lab?include_prereleases&color=b13a22)](https://github.com/lumia1998/pico-store-lab/releases)
 
-[English](README.md) · [VR 头显版下载（Latest Release）](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 空间版](apps/spatial/README.md) · [P4 系列轻量化版](apps/p4-series/README.md)
+[English](README.md) · [VR 头显版下载（Latest Release）](https://github.com/lumia1998/pico-store-lab/releases/latest) · [PSP OS 6 空间版](apps/spatial/README.md) · [P4 系列轻量化版](apps/p4-series/README.md) · [原项目网页端（兜底下载）](https://pico.kanglives.top/)
 
 基于上游 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 扩展的第三方 PICO 应用商店工具集，现已提供**面向 PICO VR 头显的 2 个独立原生 2D 应用包（PSP 版与 P4 Series 版）**，支持**国区（CN）与国际区（Global）双账号同时登录**、一键切换商店目录、付费应用网页购买，以及**本地已装应用跨区更新检测与一键更新**。
 
 - **PICO Space Pro（PICO OS 6）用户**：直接安装 `pico-store-psp-os6-v0.1.0.apk`（原生 SpatialUI 空间玻璃面板 + 悬停高光）。
 - **PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5）用户**：直接安装 `pico-store-p4-series-os5-v0.1.0.apk`（**零毛玻璃**深邃暗夜横屏 UI，无额外实时模糊渲染开销）。
 - 同时也保留网页端、桌面端（Windows / macOS / Linux）与 Python / TypeScript / Rust / Kotlin 多语言 SDK。
+
+> **兜底提示**：如果遇到个别应用在头显客户端内**无法下载、无法安装、触发风控限制，或需要全球登录适配（Matrix 适配）**，请直接前往原项目官方网页端 **[https://pico.kanglives.top/](https://pico.kanglives.top/)** 下载 APK 后再通过头显文件管理器或 ADB 安装（详见原项目[安装指南](https://pico.kanglives.top/guides/install-global-apps/)与[客户端下载页](https://pico.kanglives.top/download/)）。
 
 **[VRChat PICO 版](https://pico.kanglives.top/apps/vrchat/)** · **[YouTube VR PICO 版](https://pico.kanglives.top/apps/youtube-vr/)** · **[Virtual Desktop PICO 版](https://pico.kanglives.top/apps/virtual-desktop/)** · [浏览全部应用](https://pico.kanglives.top/)
 
@@ -75,9 +77,9 @@
 - **本地应用更新中心**：扫描本机已安装的第三方应用，跨国区与国际区比对商店最新版本，发现新版本后一键下载更新。
 - **APK 下载完整性加固**：强制 `Accept-Encoding: identity`、检测 HTTP `Content-Length` 截断并自动重试、校验真实 `ZipFile` 与 `AndroidManifest.xml` 完整性（容错处理 PICO CDN 滞后元数据），并移除安装会话对元数据包名的硬绑定，修复旧版客户端“下载的文件不完整或已损坏”的问题。
 
-**安装步骤：**
+**安装与完整使用步骤：**
 
-1. 在头显文件管理器直接安装对应 APK，或通过 ADB 安装：
+1. **安装对应机型 APK**（头显文件管理器直接点击安装，或电脑连接 ADB 安装）：
 
    ```sh
    adb devices                                      # 在头显中同意 USB 调试授权
@@ -87,10 +89,47 @@
    adb install -r pico-store-p4-series-os5-v0.1.0.apk
    ```
 
-2. 在头显应用库的**未知来源**中打开对应应用。
-3. 在「双区账号」页分别登录中国区和国际区账号（可只登录单区，也可同时登录两区）。
-4. 免费应用或已购应用点击**获取并安装**（首次需授予“允许安装未知应用”权限）；付费未购应用点击**前往网页商店购买**，完成付款返回后即可直接下载安装。
-5. 切换到「更新」页点击**扫描更新**，即可检测并更新头显内已安装的商店应用。
+2. **启动应用**：在头显应用库的**未知来源**中找到并打开对应应用。
+3. **双区同时登录**：
+   - 点击底部/左侧导航的 **双区账号**。
+   - **国际区账号**：输入 PICO 国际区邮箱 → 点击 **发送验证码** → 填入邮件验证码并登录（也支持官方网页 SSO）。
+   - **中国区账号**：输入手机号与短信验证码登录；若遇到国区设备风控（错误码 7 / 16），直接点击 **官方网页 SSO 一键登录**，在内置官方页面完成短信/滑块验证后会自动捕获会话并返回。
+   - 两个区域会话相互独立，可同时保持登录，互不影响。
+4. **切区、切机型、搜索与收藏**：
+   - 顶部一键切换 **中国区 / 国际区** 商店，并可切换目标头显档案（`PICO Space Pro` / `PICO 4 Ultra` / `PICO 4 Pro` / `PICO 4` / `Neo3`）。
+   - 支持按关键字搜索及 **全部 / 免费 / 付费** 价格筛选，跨区收藏的应用统一保存在 **收藏** 页。
+5. **下载安装与付费购买**：
+   - **免费 / 已购应用**：进入详情页点击 **获取并安装**（首次安装会引导授予“允许安装未知应用”权限），自动完成下载、压缩包完整性校验并调起系统安装器。
+   - **付费未购应用**：点击 **前往网页商店购买**，应用会打开内置官方网页商店并同步已登录 Cookie（也可点右上角 **在系统浏览器中打开**，避免未装国际区商店或被国区原生商店拦截）；付款完成后返回详情页会自动刷新已购状态，随后即可点击下载安装。
+6. **本地应用更新检测**：
+   - 切换到 **更新** 页点击 **扫描更新**，自动扫描头显内已安装的第三方应用，同时查询国区与国际区商店比对版本号，发现新版后一键更新，或直接点击 **启动**。
+
+> **无法下载 / 无法安装时的兜底方案**：
+> 若个别应用因账号风控、地区限制、系统兼容或需要全球登录适配（Matrix 适配）导致头显客户端内无法下载或安装失败，请直接访问原项目网页端 **[https://pico.kanglives.top/](https://pico.kanglives.top/)** 下载 APK 到电脑/头显后再手动安装（也可参考原项目[安装指南](https://pico.kanglives.top/guides/install-global-apps/)）。
+
+#### UI 界面预览：PSP 版（PICO Space Pro / PICO OS 6 空间玻璃版）
+
+| 国区发现页（空间玻璃面板） | 价格筛选（仅免费） | 应用详情页（评分/机型/购买与安装） |
+| --- | --- | --- |
+| ![PSP 国区发现页](assets/screenshots/vr/01_cn_discover.webp) | ![PSP 免费筛选](assets/screenshots/vr/02_cn_free_filter.webp) | ![PSP 应用详情页](assets/screenshots/vr/03_app_detail.webp) |
+
+| 未登录快捷登录弹窗 | 国际区发现页（一键切区） | 跨区收藏页 |
+| --- | --- | --- |
+| ![PSP 快捷登录弹窗](assets/screenshots/vr/04_quick_login_dialog.webp) | ![PSP 国际区发现页](assets/screenshots/vr/05_global_discover.webp) | ![PSP 收藏页](assets/screenshots/vr/06_favorites.webp) |
+
+| 本地应用跨区更新中心 | 国区 + 国际区双账号中心 | 国区内置官方网页 SSO 登录 |
+| --- | --- | --- |
+| ![PSP 更新中心](assets/screenshots/vr/07_updates_center.webp) | ![PSP 双区账号中心](assets/screenshots/vr/08_dual_accounts.webp) | ![PSP 国区官方网页 SSO](assets/screenshots/vr/09_cn_official_web_sso.webp) |
+
+#### UI 界面预览：P4 Series 版（PICO 4 / 4 Pro / 4 Ultra / Neo3 零毛玻璃轻量化版）
+
+| 国区发现页（零毛玻璃暗夜横屏） | 国际区发现页（一键切区） |
+| --- | --- |
+| ![P4 国区发现页](assets/screenshots/vr/10_p4_cn_discover.webp) | ![P4 国际区发现页](assets/screenshots/vr/11_p4_global_discover.webp) |
+
+| 国区 + 国际区双账号中心 | 本地应用跨区更新中心 |
+| --- | --- |
+| ![P4 双区账号中心](assets/screenshots/vr/12_p4_dual_accounts.webp) | ![P4 更新中心](assets/screenshots/vr/13_p4_updates_center.webp) |
 
 ### 3. Windows、macOS 与 Linux 桌面客户端
 
