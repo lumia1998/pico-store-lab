@@ -139,6 +139,74 @@ object DualRegionProtocol {
 
     const val WEB_MIRROR_HOST = "https://pico.kanglives.top"
 
+    fun webMirrorItemRequest(target: StoreTarget, config: StoreConfig): RequestSpec {
+        val query = linkedMapOf(
+            "region" to config.region.wireName,
+            "device" to config.deviceName,
+            "itemId" to target.itemId,
+            "package" to target.packageName,
+            "lang" to config.language,
+        ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/item?$query",
+            method = "GET",
+            headers = mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to "PicoStoreVR/0.1.2",
+            ),
+        )
+    }
+
+    fun parseWebMirrorItem(text: String, config: StoreConfig, expectedTarget: StoreTarget): PublicItem {
+        val data = JSONObject(text)
+        val itemId = data.opt("itemId")?.toString().orEmpty()
+        val packageName = data.optString("packageName")
+        if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+            !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+            packageName != expectedTarget.packageName
+        ) {
+            throw StoreApiException("镜像详情返回了不匹配的应用信息")
+        }
+        val version = data.optLong("versionCode", -1L)
+        if (version <= 0L) throw StoreApiException("镜像详情缺少有效版本号")
+        val screenshots = buildList {
+            val arr = data.optJSONArray("screenshots")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    imageUrl(arr.optString(i))?.let(::add)
+                }
+            }
+        }
+        val score = data.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        val officialUrl = data.optString("officialUrl").trim()
+            .takeIf { it.startsWith("https://") }
+            ?: "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/$itemId"
+        return PublicItem(
+            itemId = itemId,
+            packageName = packageName,
+            name = data.optString("name", packageName).ifBlank { packageName },
+            versionCode = version,
+            price = data.opt("price")?.toString().orEmpty(),
+            officialUrl = officialUrl,
+            region = config.region,
+            iconUrl = imageUrl(data.optString("iconUrl")),
+            coverUrl = imageUrl(data.optString("coverUrl")),
+            summary = data.optString("summary"),
+            description = data.optString("description"),
+            screenshots = screenshots,
+            score = score,
+            ageRating = data.optString("ageRating"),
+            genres = data.optString("genres"),
+            publisher = data.optString("publisher"),
+            supportedPlatforms = data.optString("supportedPlatforms"),
+            appVersion = data.optString("appVersion"),
+            currency = data.optString("currency"),
+            // Mirror is anonymous: never treat anonymous entitlementStatus as confirmed unowned.
+            entitlementStatus = null,
+            offerExists = data.optBoolean("offerExists").takeIf { data.has("offerExists") },
+        )
+    }
+
     fun searchRequest(
         word: String,
         config: StoreConfig,

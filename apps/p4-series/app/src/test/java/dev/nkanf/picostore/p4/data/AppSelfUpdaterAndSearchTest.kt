@@ -7,10 +7,12 @@ import dev.nkanf.picostore.p4.sdk.PicoDevice
 import dev.nkanf.picostore.p4.sdk.StoreConfig
 import dev.nkanf.picostore.p4.sdk.StoreRegion
 import dev.nkanf.picostore.p4.sdk.StoreResponse
+import dev.nkanf.picostore.p4.sdk.StoreTarget
 import dev.nkanf.picostore.p4.sdk.StoreTransport
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -147,6 +149,71 @@ class AppSelfUpdaterAndSearchTest {
         assertTrue(tried[1].startsWith("https://ghfast.top/"))
         assertTrue(tried[2].startsWith("https://hk.gh-proxy.com/"))
         assertArrayEquals(validApkBytes, apk.readBytes())
+    }
+
+    @Test
+    fun globalDetailUsesMirrorFallbackAndDownloadStillGoesDirectlyToPicoCdn() {
+        val target = StoreTarget("1444", "games.b4t.epicrollercoasters.pico.neo2", "疯狂过山车 VR")
+        val cfg = StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_ULTRA)
+        val auth = PicoAuth(uid = "12345", token = "tok", region = StoreRegion.GLOBAL)
+        val mirrorItemJson = """
+            {
+              "itemId": "1444",
+              "packageName": "games.b4t.epicrollercoasters.pico.neo2",
+              "name": "疯狂过山车 VR",
+              "versionCode": 5765,
+              "price": "0",
+              "currency": "USD",
+              "iconUrl": "https://zstatic.us-appstore.picovr.com/icon.png",
+              "coverUrl": "https://zstatic.us-appstore.picovr.com/cover.png",
+              "summary": "过山车",
+              "description": "完整介绍",
+              "screenshots": ["https://zstatic.us-appstore.picovr.com/s1.png"],
+              "publisher": "B4T Games",
+              "genres": "竞速",
+              "ageRating": "12+",
+              "supportedPlatforms": "PICO 4 Ultra, PICO Space Pro",
+              "appVersion": "8.53.01",
+              "score": 3.5,
+              "officialUrl": "https://store-global.picoxr.com/global/detail/1/1444",
+              "entitlementStatus": 2,
+              "offerExists": true
+            }
+        """.trimIndent()
+        val cdnDownloadJson = """
+            {"code":0,"data":{"item_id":1444,"package":{"package_name":"games.b4t.epicrollercoasters.pico.neo2","version_code":5765,"version":"8.53.01","size":1024,"md5":"0123456789abcdef0123456789abcdef","path":"https://cdn.picovr.com/roller.apk"}}}
+        """.trimIndent()
+
+        var downloadCalls = 0
+        var acquired = false
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("China IP geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/item") -> StoreResponse(200, mirrorItemJson)
+                    req.url.contains("/api/app/v1/item/price") -> {
+                        acquired = true
+                        StoreResponse(200, """{"code":0,"data":{"free":true,"order_id":99999}}""")
+                    }
+                    req.url.contains("/api/app/v1/download/info") -> {
+                        downloadCalls++
+                        if (!acquired) StoreResponse(200, """{"code":10001,"msg":"not owned"}""")
+                        else StoreResponse(200, cdnDownloadJson)
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+
+        val detail = client.item(target, cfg, auth = auth, useGlobalWebMirror = true)
+        assertEquals("疯狂过山车 VR", detail.name)
+        assertEquals(1, detail.screenshots.size)
+        assertNull(detail.entitlementStatus)
+
+        val info = client.entitledDownloadInfo(target, auth, cfg, fallbackItem = detail, useGlobalWebMirror = true)
+        assertTrue(acquired)
+        assertEquals(2, downloadCalls)
+        assertEquals("https://cdn.picovr.com/roller.apk", info.url)
     }
 
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =

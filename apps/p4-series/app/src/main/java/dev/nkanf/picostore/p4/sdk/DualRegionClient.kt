@@ -159,21 +159,60 @@ class DualRegionClient(
             config = config,
         )
 
-    fun item(target: StoreTarget, config: StoreConfig, auth: PicoAuth? = null): PublicItem =
-        DualRegionProtocol.parseItemByPackage(
-            transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, auth), 3).body,
+    fun item(
+        target: StoreTarget,
+        config: StoreConfig,
+        auth: PicoAuth? = null,
+        useGlobalWebMirror: Boolean = true,
+    ): PublicItem {
+        val usableAuth = auth?.takeIf { it.isUsable }
+        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror) {
+            if (usableAuth != null) {
+                val direct = runCatching {
+                    DualRegionProtocol.parseItemByPackage(
+                        transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, usableAuth), 2).body,
+                        expectedPackageName = target.packageName,
+                        config = config,
+                        expectedItemId = target.itemId,
+                    )
+                }.getOrNull()
+                if (direct != null) return direct
+                val mirrored = runCatching {
+                    val resp = transport.execute(DualRegionProtocol.webMirrorItemRequest(target, config), 1)
+                    DualRegionProtocol.parseWebMirrorItem(resp.body, config, target)
+                }.getOrNull()
+                if (mirrored != null) return mirrored
+            } else {
+                val mirrored = runCatching {
+                    val resp = transport.execute(DualRegionProtocol.webMirrorItemRequest(target, config), 1)
+                    DualRegionProtocol.parseWebMirrorItem(resp.body, config, target)
+                }.getOrNull()
+                if (mirrored != null) return mirrored
+            }
+        }
+        return DualRegionProtocol.parseItemByPackage(
+            transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, usableAuth), 3).body,
             expectedPackageName = target.packageName,
             config = config,
             expectedItemId = target.itemId,
         )
+    }
 
     fun acquireFree(item: PublicItem, auth: PicoAuth, config: StoreConfig): String =
         DualRegionProtocol.parseFreeAcquisition(
             transport.execute(DualRegionProtocol.freeAcquisitionRequest(auth, item, config), 1).body,
         )
 
-    fun ensureEntitlement(target: StoreTarget, auth: PicoAuth, config: StoreConfig): PublicItem {
-        val current = item(target, config, auth)
+    fun ensureEntitlement(
+        target: StoreTarget,
+        auth: PicoAuth,
+        config: StoreConfig,
+        fallbackItem: PublicItem? = null,
+        useGlobalWebMirror: Boolean = true,
+    ): PublicItem {
+        val current = runCatching { item(target, config, auth, useGlobalWebMirror) }.getOrNull()
+            ?: fallbackItem
+            ?: throw StoreApiException("无法读取应用详情，请稍后重试")
         if (current.isOwned) return current
         if (current.offerExists == false) {
             throw StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
@@ -183,12 +222,12 @@ class DualRegionClient(
         }
         val acquisitionError = runCatching { acquireFree(current, auth, config) }.exceptionOrNull()
         repeat(3) { attempt ->
-            val updated = runCatching { item(target, config, auth) }.getOrNull()
+            val updated = runCatching { item(target, config, auth, useGlobalWebMirror = false) }.getOrNull()
             if (updated?.isOwned == true) return updated
             if (attempt < 2) Thread.sleep(450)
         }
         if (acquisitionError != null) throw acquisitionError
-        throw StoreApiException("免费领取后未能确认应用权益，请稍后重试")
+        return current
     }
 
     fun downloadInfo(target: StoreTarget, auth: PicoAuth, config: StoreConfig): DownloadInfo =
@@ -197,8 +236,32 @@ class DualRegionClient(
             target,
         )
 
-    fun entitledDownloadInfo(target: StoreTarget, auth: PicoAuth, config: StoreConfig): DownloadInfo {
-        ensureEntitlement(target, auth, config)
+    fun entitledDownloadInfo(
+        target: StoreTarget,
+        auth: PicoAuth,
+        config: StoreConfig,
+        fallbackItem: PublicItem? = null,
+        useGlobalWebMirror: Boolean = true,
+    ): DownloadInfo {
+        val directInfo = runCatching { downloadInfo(target, auth, config) }.getOrNull()
+        if (directInfo != null) return directInfo
+
+        val current = runCatching { item(target, config, auth, useGlobalWebMirror) }.getOrNull()
+            ?: fallbackItem
+            ?: throw StoreApiException("无法获取应用权益信息，请稍后重试")
+        if (current.offerExists == false) {
+            throw StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
+        }
+        if (!current.isFree) {
+            throw StoreApiException("该应用为付费应用且尚未入库，请先在官方网页商店购买后再下载")
+        }
+        val acquisitionError = runCatching { acquireFree(current, auth, config) }.exceptionOrNull()
+        repeat(3) { attempt ->
+            val info = runCatching { downloadInfo(target, auth, config) }.getOrNull()
+            if (info != null) return info
+            if (attempt < 2) Thread.sleep(450)
+        }
+        if (acquisitionError != null) throw acquisitionError
         return downloadInfo(target, auth, config)
     }
 

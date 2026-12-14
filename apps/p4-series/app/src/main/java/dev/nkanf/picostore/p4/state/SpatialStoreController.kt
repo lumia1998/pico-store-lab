@@ -281,9 +281,9 @@ class SpatialStoreController(context: Context) {
         useGlobalSearchMirror = !useGlobalSearchMirror
         prefs.edit().putBoolean("use_global_search_mirror", useGlobalSearchMirror).apply()
         val label = if (useGlobalSearchMirror) {
-            "已开启全球搜索镜像补全（大陆直连也可搜全海外应用）"
+            "已开启全球镜像加速（大陆直连也可搜全海外应用并打开详情页，APK 仍直连官方 CDN）"
         } else {
-            "已切换为全球直连搜索（依赖当前网络/账号地区）"
+            "已切换为全球直连模式（依赖当前网络/账号地区）"
         }
         showBanner(label, isError = false)
         if (activeRegion == StoreRegion.GLOBAL && submittedSearch.isNotBlank()) {
@@ -584,9 +584,17 @@ class SpatialStoreController(context: Context) {
         selectedDetailInstalled = scanner.readInstalled(target.packageName)
         val device = activeDevice
         val auth = accountFor(region)?.auth
+        val useMirror = useGlobalSearchMirror
         catalogWorker.execute {
             val result = runCatching {
-                client.item(target, StoreConfig.forRegion(region, device), auth)
+                val cfg = StoreConfig.forRegion(region, device)
+                val loaded = client.item(target, cfg, auth, useGlobalWebMirror = useMirror)
+                if (loaded.entitlementStatus == null && auth != null && auth.isUsable) {
+                    val owned = runCatching { client.downloadInfo(target, auth, cfg) }.isSuccess
+                    loaded.copy(entitlementStatus = if (owned) 1 else 2)
+                } else {
+                    loaded
+                }
             }
             postMain {
                 detailLoading = false
@@ -832,6 +840,7 @@ class SpatialStoreController(context: Context) {
         }
 
         val config = currentConfig(detail.region)
+        val useMirror = useGlobalSearchMirror
         downloadTask = DownloadTaskState(
             appName = detail.name,
             packageName = detail.packageName,
@@ -840,7 +849,13 @@ class SpatialStoreController(context: Context) {
         )
         downloadWorker.execute {
             try {
-                val info = client.entitledDownloadInfo(detail.target, account.auth, config)
+                val info = client.entitledDownloadInfo(
+                    target = detail.target,
+                    auth = account.auth,
+                    config = config,
+                    fallbackItem = detail,
+                    useGlobalWebMirror = useMirror,
+                )
                 postMain {
                     downloadTask = DownloadTaskState(
                         appName = detail.name,
@@ -909,8 +924,15 @@ class SpatialStoreController(context: Context) {
     fun onPurchaseWindowClosed(target: StoreTarget, region: StoreRegion) {
         val auth = accountFor(region)?.auth
         val config = currentConfig(region)
+        val useMirror = useGlobalSearchMirror
         catalogWorker.execute {
-            val refreshed = runCatching { client.item(target, config, auth) }.getOrNull() ?: return@execute
+            val loaded = runCatching { client.item(target, config, auth, useGlobalWebMirror = useMirror) }.getOrNull() ?: return@execute
+            val refreshed = if (loaded.entitlementStatus == null && auth != null && auth.isUsable) {
+                val owned = runCatching { client.downloadInfo(target, auth, config) }.isSuccess
+                loaded.copy(entitlementStatus = if (owned) 1 else 2)
+            } else {
+                loaded
+            }
             postMain {
                 if (selectedDetail?.itemId == target.itemId) {
                     selectedDetail = refreshed
