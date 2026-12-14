@@ -2,20 +2,20 @@
   "tag": "vr-v0.1.3",
   "versionName": "0.1.3",
   "versionCode": 4,
-  "publishedAt": "2026-12-14T17:50:00+08:00",
-  "notes": "修复本机应用更新扫描无法识别外区被地区屏蔽应用（如 Reality 系列、疯狂过山车 VR 等）的问题：扫描时一次拉取全量全球区目录索引并结合已追踪 /api/item 与按名精准包名匹配，识别后更新下载仍 100% 直连 PICO 官方 CDN。",
+  "publishedAt": "2026-12-14T17:56:00+08:00",
+  "notes": "1. 应用卡片交互优化：右下角按钮改为一键「下载」（有新版显示「更新」），右上角改为五角星图标收藏快捷键；2. 修复部分应用封面显示为文字占位符的问题：卡片优先加载方形封面图、图片解码支持 inSampleSize 降采样（省 75 倍内存）、并发 6 线程 + 失败重试 + 主线程回调 + 双图回退；3. 修复本机扫描更新无法识别外区被地区屏蔽应用（如 Reality 系列、疯狂过山车 VR）的问题。",
   "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.3",
   "assets": {
     "psp": {
       "fileName": "pico-store-psp-os6-v0.1.3.apk",
-      "size": 34944318,
-      "sha256": "eaf9fea3bbefc7a0d14e03bf1cba45910c5421b1b791ca7ec78d800a3702ffbb",
+      "size": 35821728,
+      "sha256": "321f311cdb029a6753324eebe66f77620d4726058d26542d2fb309277df96564",
       "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.3/pico-store-psp-os6-v0.1.3.apk"
     },
     "p4": {
       "fileName": "pico-store-p4-series-os5-v0.1.3.apk",
-      "size": 23230976,
-      "sha256": "51a218ccb93ff9ae1b3fa519399717331f7da5227c1498211cf0391b3bf9902b",
+      "size": 23651614,
+      "sha256": "5906a8b337fdfd36e3bea9c170c30bae4182ba237ad23267bab23714b3677abb",
       "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.3/pico-store-p4-series-os5-v0.1.3.apk"
     }
   }

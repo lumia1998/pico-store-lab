@@ -476,7 +476,9 @@ fun FavoritesView(controller: SpatialStoreController) {
                         isFavorite = true,
                         imageLoader = controller.imageLoader,
                         showRegionBadge = true,
+                        isDownloading = controller.downloadTask?.packageName == app.packageName && controller.downloadTask?.isActive == true,
                         onOpen = { controller.openDetail(app.target, app.region) },
+                        onDownload = { controller.quickDownloadApp(app) },
                         onToggleFavorite = { controller.toggleFavorite(app) },
                     )
                 }

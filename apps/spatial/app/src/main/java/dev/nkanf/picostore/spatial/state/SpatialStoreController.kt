@@ -818,6 +818,113 @@ class SpatialStoreController(context: Context) {
 
     // ---- Download, Install & Launch ----
 
+    fun quickDownloadApp(app: StoreAppSummary) {
+        val account = accountFor(app.region)
+        if (account == null) {
+            showBanner("请先登录${app.region.labelZh}账号后再下载安装", isError = false)
+            openLoginDialog(app.region)
+            return
+        }
+        if (!installer.canInstallPackages()) {
+            showInstallPermissionDialog = true
+            return
+        }
+        if (downloadTask?.isActive == true) {
+            showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
+            return
+        }
+        val config = currentConfig(app.region)
+        val useMirror = useGlobalSearchMirror
+        downloadTask = DownloadTaskState(
+            appName = app.name,
+            packageName = app.packageName,
+            region = app.region,
+            phaseLabel = "正在获取「${app.name}」权益与下载地址...",
+        )
+        downloadWorker.execute {
+            try {
+                val loaded = runCatching {
+                    client.item(app.target, config, account.auth, useGlobalWebMirror = useMirror)
+                }.getOrNull()
+                val detail = loaded?.let {
+                    if (it.entitlementStatus == null) {
+                        val owned = runCatching { client.downloadInfo(app.target, account.auth, config) }.isSuccess
+                        it.copy(entitlementStatus = if (owned) 1 else 2)
+                    } else {
+                        it
+                    }
+                } ?: PublicItem(
+                    itemId = app.itemId,
+                    packageName = app.packageName,
+                    name = app.name,
+                    versionCode = app.versionCode.coerceAtLeast(1L),
+                    price = app.price,
+                    officialUrl = "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/${app.itemId}",
+                    region = app.region,
+                    iconUrl = app.iconUrl,
+                    coverUrl = app.coverUrl,
+                    summary = app.summary,
+                    publisher = app.publisher,
+                    genres = app.genres,
+                    appVersion = app.appVersion,
+                    currency = app.currency,
+                    score = app.score,
+                    entitlementStatus = null,
+                    offerExists = true,
+                )
+                if (detail.entitlementStatus != null && !detail.isOwned && !detail.isFree) {
+                    postMain {
+                        downloadTask = null
+                        openWebStorePurchase(detail)
+                        showBanner("已打开${detail.region.shortLabel}网页商店，完成付款并返回后将自动刷新购买状态", isError = false)
+                    }
+                    return@execute
+                }
+                val info = client.entitledDownloadInfo(
+                    target = detail.target,
+                    auth = account.auth,
+                    config = config,
+                    fallbackItem = detail,
+                    useGlobalWebMirror = useMirror,
+                )
+                postMain {
+                    downloadTask = DownloadTaskState(
+                        appName = detail.name,
+                        packageName = detail.packageName,
+                        region = detail.region,
+                        phaseLabel = "正在下载 APK...",
+                        receivedBytes = 0L,
+                        totalBytes = info.size,
+                    )
+                }
+                val apkFile = installer.downloadVerifiedApk(info) { received, total ->
+                    postMain {
+                        downloadTask = downloadTask?.copy(
+                            phaseLabel = "正在下载并校验安装包完整性...",
+                            receivedBytes = received,
+                            totalBytes = total ?: info.size,
+                        )
+                    }
+                }
+                trackedApps.remember(detail.target, detail.region)
+                val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
+                postMain {
+                    downloadTask = downloadTask?.copy(
+                        phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
+                        receivedBytes = finalSize,
+                        totalBytes = finalSize,
+                    )
+                }
+                installer.installApk(apkFile, detail.packageName)
+            } catch (error: Exception) {
+                postMain {
+                    downloadTask = null
+                    showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
+                }
+            }
+        }
+    }
+
     fun downloadAndInstall(detail: PublicItem) {
         val account = accountFor(detail.region)
         if (account == null) {

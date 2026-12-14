@@ -70,6 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.nkanf.picostore.p4.R
 import dev.nkanf.picostore.p4.data.AppUpdateCandidate
 import dev.nkanf.picostore.p4.data.SignedInAccount
+import dev.nkanf.picostore.p4.data.StoreImageLoader
 import dev.nkanf.picostore.p4.data.UpdateMirrorMode
 import dev.nkanf.picostore.p4.sdk.PicoDevice
 import dev.nkanf.picostore.p4.sdk.PublicItem
@@ -644,7 +645,9 @@ private fun P4DiscoverView(controller: SpatialStoreController) {
                     installed = controller.installedByPackage[app.packageName],
                     isFavorite = controller.isFavorite(app.region, app.itemId),
                     imageLoader = controller.imageLoader,
+                    isDownloading = controller.downloadTask?.packageName == app.packageName && controller.downloadTask?.isActive == true,
                     onOpen = { controller.openDetail(app.target, app.region) },
+                    onDownload = { controller.quickDownloadApp(app) },
                     onToggleFavorite = { controller.toggleFavorite(app) },
                 )
             }
@@ -762,6 +765,7 @@ private fun P4DetailView(detail: PublicItem, controller: SpatialStoreController)
                 ) {
                     P4RemoteImage(
                         url = detail.iconUrl ?: detail.coverUrl,
+                        fallbackUrl = detail.coverUrl,
                         fallbackText = detail.name,
                         imageLoader = controller.imageLoader,
                         modifier = Modifier.size(100.dp),
@@ -849,6 +853,7 @@ private fun P4DetailView(detail: PublicItem, controller: SpatialStoreController)
                                 modifier = Modifier.width(340.dp).height(192.dp),
                                 cornerRadius = 14.dp,
                                 contentScale = ContentScale.Crop,
+                                maxDimPx = StoreImageLoader.DETAIL_BANNER_PX,
                             )
                         }
                     }
@@ -1231,7 +1236,9 @@ private fun P4FavoritesView(controller: SpatialStoreController) {
                         isFavorite = true,
                         imageLoader = controller.imageLoader,
                         showRegionBadge = true,
+                        isDownloading = controller.downloadTask?.packageName == app.packageName && controller.downloadTask?.isActive == true,
                         onOpen = { controller.openDetail(app.target, app.region) },
+                        onDownload = { controller.quickDownloadApp(app) },
                         onToggleFavorite = { controller.toggleFavorite(app) },
                     )
                 }

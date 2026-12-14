@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.res.painterResource
+import dev.nkanf.picostore.p4.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,13 +100,30 @@ fun P4RemoteImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
     contentScale: ContentScale = ContentScale.Crop,
+    fallbackUrl: String? = null,
+    maxDimPx: Int = StoreImageLoader.DEFAULT_THUMB_PX,
 ) {
-    var bitmap by remember(url) { mutableStateOf<Bitmap?>(imageLoader.cached(url)) }
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank()) {
+    val primary = url?.takeIf { it.isNotBlank() }
+    val secondary = fallbackUrl?.takeIf { it.isNotBlank() && it != primary }
+    var bitmap by remember(primary, secondary, maxDimPx) {
+        mutableStateOf(
+            imageLoader.cached(primary, maxDimPx) ?: imageLoader.cached(secondary, maxDimPx),
+        )
+    }
+    LaunchedEffect(primary, secondary, maxDimPx) {
+        if (primary == null && secondary == null) {
             bitmap = null
-        } else {
-            imageLoader.load(url) { loaded -> bitmap = loaded }
+            return@LaunchedEffect
+        }
+        val first = primary ?: secondary
+        imageLoader.load(first, maxDimPx) { loaded ->
+            if (loaded != null) {
+                bitmap = loaded
+            } else if (primary != null && secondary != null) {
+                imageLoader.load(secondary, maxDimPx) { fb -> bitmap = fb }
+            } else {
+                bitmap = null
+            }
         }
     }
     Box(
@@ -157,7 +178,9 @@ fun P4AppCard(
     isFavorite: Boolean,
     imageLoader: StoreImageLoader,
     showRegionBadge: Boolean = false,
+    isDownloading: Boolean = false,
     onOpen: () -> Unit,
+    onDownload: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val hasUpdate = installed != null && app.versionCode > 0L && app.versionCode > installed.versionCode
@@ -177,10 +200,11 @@ fun P4AppCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
                 P4RemoteImage(
                     url = app.displayImageUrl,
+                    fallbackUrl = app.coverUrl,
                     fallbackText = app.name,
                     imageLoader = imageLoader,
                     modifier = Modifier.size(64.dp),
@@ -218,6 +242,19 @@ fun P4AppCard(
                         }
                     }
                 }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                        ),
+                        contentDescription = if (isFavorite) "取消收藏" else "收藏应用",
+                        tint = if (isFavorite) P4Palette.AccentAmber else P4Palette.TextMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             if (app.summary.isNotBlank()) {
@@ -250,15 +287,24 @@ fun P4AppCard(
                 }
 
                 Button(
-                    onClick = onToggleFavorite,
+                    onClick = onDownload,
+                    enabled = !isDownloading,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isFavorite) P4Palette.AccentBlue else P4Palette.BgCardRaised,
-                        contentColor = P4Palette.TextPrimary,
+                        containerColor = if (hasUpdate) P4Palette.AccentAmber else P4Palette.AccentBlue,
+                        contentColor = if (hasUpdate) Color(0xFF1F1300) else Color.White,
                     ),
                 ) {
-                    Text(if (isFavorite) "已收藏" else "收藏", fontSize = 12.5.sp)
+                    Text(
+                        text = when {
+                            isDownloading -> "下载中..."
+                            hasUpdate -> "更新"
+                            else -> "下载"
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

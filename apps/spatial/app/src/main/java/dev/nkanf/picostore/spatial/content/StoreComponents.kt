@@ -24,8 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -34,12 +36,16 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Chip
 import com.pico.spatial.ui.design.ChipsDefaults
+import com.pico.spatial.ui.design.Icon
+import com.pico.spatial.ui.design.IconButton
+import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.LinearProgressDefaults
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
+import dev.nkanf.picostore.spatial.R
 import dev.nkanf.picostore.spatial.data.InstalledAppInfo
 import dev.nkanf.picostore.spatial.data.StoreImageLoader
 import dev.nkanf.picostore.spatial.sdk.StoreAppSummary
@@ -57,13 +63,30 @@ fun StoreRemoteImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
     contentScale: ContentScale = ContentScale.Crop,
+    fallbackUrl: String? = null,
+    maxDimPx: Int = StoreImageLoader.DEFAULT_THUMB_PX,
 ) {
-    var bitmap by remember(url) { mutableStateOf<Bitmap?>(imageLoader.cached(url)) }
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank()) {
+    val primary = url?.takeIf { it.isNotBlank() }
+    val secondary = fallbackUrl?.takeIf { it.isNotBlank() && it != primary }
+    var bitmap by remember(primary, secondary, maxDimPx) {
+        mutableStateOf(
+            imageLoader.cached(primary, maxDimPx) ?: imageLoader.cached(secondary, maxDimPx),
+        )
+    }
+    LaunchedEffect(primary, secondary, maxDimPx) {
+        if (primary == null && secondary == null) {
             bitmap = null
-        } else {
-            imageLoader.load(url) { loaded -> bitmap = loaded }
+            return@LaunchedEffect
+        }
+        val first = primary ?: secondary
+        imageLoader.load(first, maxDimPx) { loaded ->
+            if (loaded != null) {
+                bitmap = loaded
+            } else if (primary != null && secondary != null) {
+                imageLoader.load(secondary, maxDimPx) { fb -> bitmap = fb }
+            } else {
+                bitmap = null
+            }
         }
     }
     val shape = RoundedCornerShape(cornerRadius)
@@ -114,7 +137,9 @@ fun AppGridCard(
     isFavorite: Boolean,
     imageLoader: StoreImageLoader,
     showRegionBadge: Boolean = false,
+    isDownloading: Boolean = false,
     onOpen: () -> Unit,
+    onDownload: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     val hasUpdate = installed != null && app.versionCode > 0L && app.versionCode > installed.versionCode
@@ -133,10 +158,11 @@ fun AppGridCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             StoreRemoteImage(
                 url = app.displayImageUrl,
+                fallbackUrl = app.coverUrl,
                 fallbackText = app.name,
                 imageLoader = imageLoader,
                 modifier = Modifier.size(64.dp),
@@ -179,6 +205,19 @@ fun AppGridCard(
                         )
                     }
                 }
+            }
+            IconButton(
+                onClick = onToggleFavorite,
+                size = IconButtonDefaults.Small,
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                    ),
+                    contentDescription = if (isFavorite) "取消收藏" else "收藏应用",
+                    tint = if (isFavorite) Color(0xFFF59E0B) else PicoTheme.colorScheme.labelSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -227,14 +266,21 @@ fun AppGridCard(
             }
 
             Button(
-                onClick = onToggleFavorite,
+                onClick = onDownload,
+                enabled = !isDownloading,
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFavorite) PicoTheme.colorScheme.interaction else PicoTheme.colorScheme.fillSecondary,
+                    containerColor = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.interaction,
                     contentColor = PicoTheme.colorScheme.labelPrimary,
                 ),
             ) {
-                Text(if (isFavorite) "已收藏" else "收藏")
+                Text(
+                    when {
+                        isDownloading -> "下载中..."
+                        hasUpdate -> "更新"
+                        else -> "下载"
+                    },
+                )
             }
         }
     }

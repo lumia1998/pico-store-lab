@@ -56,6 +56,7 @@ import com.pico.spatial.ui.design.containerCornerRadius
 import com.pico.spatial.ui.design.itemContentPadding
 import com.pico.spatial.ui.design.textStyle
 import dev.nkanf.picostore.spatial.R
+import dev.nkanf.picostore.spatial.data.StoreImageLoader
 import dev.nkanf.picostore.spatial.sdk.PicoDevice
 import dev.nkanf.picostore.spatial.sdk.PublicItem
 import dev.nkanf.picostore.spatial.sdk.StoreRegion
@@ -257,7 +258,9 @@ fun DiscoverView(controller: SpatialStoreController) {
                     installed = controller.installedByPackage[app.packageName],
                     isFavorite = controller.isFavorite(app.region, app.itemId),
                     imageLoader = controller.imageLoader,
+                    isDownloading = controller.downloadTask?.packageName == app.packageName && controller.downloadTask?.isActive == true,
                     onOpen = { controller.openDetail(app.target, app.region) },
+                    onDownload = { controller.quickDownloadApp(app) },
                     onToggleFavorite = { controller.toggleFavorite(app) },
                 )
             }
@@ -391,6 +394,7 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
             ) {
                 StoreRemoteImage(
                     url = detail.iconUrl ?: detail.coverUrl,
+                    fallbackUrl = detail.coverUrl,
                     fallbackText = detail.name,
                     imageLoader = controller.imageLoader,
                     modifier = Modifier.size(104.dp),
@@ -530,6 +534,7 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                                     .height(192.dp),
                                 cornerRadius = 14.dp,
                                 contentScale = ContentScale.Crop,
+                                maxDimPx = StoreImageLoader.DETAIL_BANNER_PX,
                             )
                         }
                     }

@@ -357,7 +357,8 @@ object DualRegionProtocol {
                     val cover = item.optJSONObject("cover")
                     val detail = item.optJSONObject("detail")
                     val square = imageUrl(cover?.optString("square"))
-                    val icon = imageUrl(item.optString("icon")) ?: iconFromSquare(cover?.optString("square"))
+                    val landscape = imageUrl(cover?.optString("landscape"))
+                    val icon = imageUrl(item.optString("icon")) ?: square
                     val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
                     results += StoreAppSummary(
                         itemId = itemId,
@@ -368,7 +369,7 @@ object DualRegionProtocol {
                         price = item.opt("price")?.toString().orEmpty(),
                         currency = item.optString("currency"),
                         iconUrl = icon,
-                        coverUrl = imageUrl(cover?.optString("landscape")) ?: square,
+                        coverUrl = landscape ?: square,
                         summary = item.optString("abstract"),
                         publisher = detail?.optString("app_publisher").orEmpty(),
                         genres = detail?.optString("app_genres").orEmpty().ifBlank { item.optString("genres") },
@@ -425,7 +426,8 @@ object DualRegionProtocol {
             val cover = item.optJSONObject("cover")
             val detail = item.optJSONObject("detail")
             val square = imageUrl(cover?.optString("square"))
-            val icon = imageUrl(item.optString("icon")) ?: iconFromSquare(cover?.optString("square"))
+            val landscape = imageUrl(cover?.optString("landscape"))
+            val icon = imageUrl(item.optString("icon")) ?: square
             val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
             items += StoreAppSummary(
                 itemId = itemId,
@@ -436,7 +438,7 @@ object DualRegionProtocol {
                 price = item.opt("price")?.toString().orEmpty(),
                 currency = item.optString("currency"),
                 iconUrl = icon,
-                coverUrl = imageUrl(cover?.optString("landscape")) ?: square,
+                coverUrl = landscape ?: square,
                 summary = item.optString("abstract"),
                 publisher = detail?.optString("app_publisher").orEmpty(),
                 genres = detail?.optString("app_genres").orEmpty().ifBlank { item.optString("genres") },
