@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,8 +39,6 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Chip
 import com.pico.spatial.ui.design.ChipsDefaults
 import com.pico.spatial.ui.design.Icon
-import com.pico.spatial.ui.design.IconButton
-import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.LinearProgressDefaults
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
@@ -206,9 +206,17 @@ fun AppGridCard(
                     }
                 }
             }
-            IconButton(
-                onClick = onToggleFavorite,
-                size = IconButtonDefaults.Small,
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .spatialHoverEffect(style = SpatialHoverStyle.Default)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (isFavorite) "取消收藏" else "收藏应用",
+                        onClick = onToggleFavorite,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(
@@ -216,7 +224,7 @@ fun AppGridCard(
                     ),
                     contentDescription = if (isFavorite) "取消收藏" else "收藏应用",
                     tint = if (isFavorite) Color(0xFFF59E0B) else PicoTheme.colorScheme.labelSecondary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -271,7 +279,7 @@ fun AppGridCard(
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (hasUpdate) PicoTheme.colorScheme.alert else PicoTheme.colorScheme.interaction,
-                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                    contentColor = Color.White,
                 ),
             ) {
                 Text(

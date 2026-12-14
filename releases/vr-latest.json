@@ -8,8 +8,8 @@
   "assets": {
     "psp": {
       "fileName": "pico-store-psp-os6-v0.1.3.apk",
-      "size": 35821728,
-      "sha256": "321f311cdb029a6753324eebe66f77620d4726058d26542d2fb309277df96564",
+      "size": 36299424,
+      "sha256": "a8b585abcb2636163590bcc246a4eccfe8b4c6311f2f5375e538b4e5f1e526d6",
       "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.3/pico-store-psp-os6-v0.1.3.apk"
     },
     "p4": {
