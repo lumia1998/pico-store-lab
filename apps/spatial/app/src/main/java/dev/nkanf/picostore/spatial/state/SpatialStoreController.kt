@@ -26,9 +26,12 @@ import dev.nkanf.picostore.spatial.platform.SsoWebLoginActivity
 import dev.nkanf.picostore.spatial.platform.StoreWebPurchaseActivity
 import dev.nkanf.picostore.spatial.sdk.CnSmsTicket
 import dev.nkanf.picostore.spatial.sdk.DualRegionClient
+import dev.nkanf.picostore.spatial.sdk.DualRegionProtocol
+import dev.nkanf.picostore.spatial.sdk.GlobalEmailTicket
 import dev.nkanf.picostore.spatial.sdk.PicoAuth
 import dev.nkanf.picostore.spatial.sdk.PicoDevice
 import dev.nkanf.picostore.spatial.sdk.PublicItem
+import dev.nkanf.picostore.spatial.sdk.RegionOfferRestrictedException
 import dev.nkanf.picostore.spatial.sdk.RiskControlException
 import dev.nkanf.picostore.spatial.sdk.StoreAppSummary
 import dev.nkanf.picostore.spatial.sdk.StoreConfig
@@ -68,6 +71,20 @@ data class StatusBanner(
     val isError: Boolean = false,
 )
 
+data class PendingConflictInstall(
+    val appName: String,
+    val packageName: String,
+    val apkFile: File,
+    val detailMessage: String = "",
+    val waitingUninstallResume: Boolean = false,
+)
+
+data class RegionRestrictedPrompt(
+    val item: PublicItem,
+    val message: String,
+    val errorCode: Int? = 110004,
+)
+
 class SpatialStoreController(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -95,22 +112,39 @@ class SpatialStoreController(context: Context) {
     val appVersionCode: Int = BuildConfig.VERSION_CODE
     val appEditionLabel: String = "PSP 空间版 (PICO OS 6)"
 
+    @Volatile
+    private var lastDownloadedForInstall: Triple<String, String, File>? = null
+
     private val installer = SpatialInstaller(
         context = appContext,
         onInstalled = { pkg ->
             postMain {
                 downloadTask = null
-                refreshInstalledSnapshot()
-                if (selectedDetail?.packageName == pkg) {
-                    selectedDetailInstalled = scanner.readInstalled(pkg)
+                if (pendingConflictInstall?.packageName == pkg) {
+                    pendingConflictInstall = null
                 }
-                showBanner("安装成功：$pkg", isError = false)
+                reconcileInstalledState(changedPackage = pkg)
+                showBanner("安装成功：$pkg（已同步最新本地版本状态）", isError = false)
             }
         },
         onStatus = { text, isErr ->
             postMain {
                 if (isErr || text == "已取消安装") downloadTask = null
                 showBanner(text, isError = isErr)
+            }
+        },
+        onConflict = { pkg, statusMsg ->
+            postMain {
+                downloadTask = null
+                val recent = lastDownloadedForInstall
+                if (recent != null && recent.first == pkg && recent.third.isFile) {
+                    pendingConflictInstall = PendingConflictInstall(
+                        appName = recent.second,
+                        packageName = pkg,
+                        apkFile = recent.third,
+                        detailMessage = statusMsg,
+                    )
+                }
             }
         },
     )
@@ -141,6 +175,10 @@ class SpatialStoreController(context: Context) {
     var cnRiskControlHint by mutableStateOf<String?>(null)
         private set
     var globalCodeSent by mutableStateOf(false)
+        private set
+    var globalEmailTicket by mutableStateOf<GlobalEmailTicket?>(null)
+        private set
+    var globalRiskControlHint by mutableStateOf<String?>(null)
         private set
 
     // Catalog & search state
@@ -205,11 +243,17 @@ class SpatialStoreController(context: Context) {
         private set
     var selfUpdateError by mutableStateOf<String?>(null)
         private set
+    var showSelfUpdateDialog by mutableStateOf(false)
+        private set
 
     // Download & install state
     var downloadTask by mutableStateOf<DownloadTaskState?>(null)
         private set
     var showInstallPermissionDialog by mutableStateOf(false)
+        private set
+    var pendingConflictInstall by mutableStateOf<PendingConflictInstall?>(null)
+        private set
+    var regionRestrictedPrompt by mutableStateOf<RegionRestrictedPrompt?>(null)
         private set
     var statusBanner by mutableStateOf<StatusBanner?>(null)
         private set
@@ -317,8 +361,9 @@ class SpatialStoreController(context: Context) {
                     selfUpdateResult = check
                     selfUpdateError = null
                     if (check.hasUpdate) {
+                        showSelfUpdateDialog = true
                         showBanner(
-                            "发现客户端新版本 v${check.latest.versionName}（来源：${check.latest.sourceLabel}），可前往「更新」页一键升级",
+                            "发现客户端新版本 v${check.latest.versionName}（来源：${check.latest.sourceLabel}），建议先更新客户端本体",
                             isError = false,
                         )
                     } else if (!silent) {
@@ -337,6 +382,10 @@ class SpatialStoreController(context: Context) {
         }
     }
 
+    fun dismissSelfUpdateDialog() {
+        showSelfUpdateDialog = false
+    }
+
     fun downloadAndInstallSelfUpdate() {
         val release = selfUpdateResult?.latest
         if (release == null) {
@@ -351,6 +400,7 @@ class SpatialStoreController(context: Context) {
             showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
             return
         }
+        showSelfUpdateDialog = false
         val mode = selfUpdateMirrorMode
         downloadTask = DownloadTaskState(
             appName = "$appEditionLabel v${release.versionName}",
@@ -628,6 +678,7 @@ class SpatialStoreController(context: Context) {
 
     fun openLoginDialog(region: StoreRegion) {
         cnRiskControlHint = null
+        globalRiskControlHint = null
         loginDialogRegion = region
     }
 
@@ -638,15 +689,20 @@ class SpatialStoreController(context: Context) {
     fun sendGlobalEmailCode(email: String) {
         if (authBusy) return
         authBusy = true
+        globalRiskControlHint = null
         authWorker.execute {
             val result = runCatching { client.sendGlobalEmailCode(email, currentConfig(StoreRegion.GLOBAL)) }
             postMain {
                 authBusy = false
-                result.onSuccess {
+                result.onSuccess { ticket ->
+                    globalEmailTicket = ticket
                     globalCodeSent = true
                     showBanner("全球区验证码已发送至 $email，请查收邮件", isError = false)
                 }.onFailure { err ->
-                    showBanner(err.message ?: "全球区验证码发送失败", isError = true)
+                    if (err is RiskControlException) {
+                        globalRiskControlHint = err.message
+                    }
+                    showBanner(err.message ?: "全球区验证码发送失败，建议改用官方网页登录", isError = true)
                 }
             }
         }
@@ -655,10 +711,12 @@ class SpatialStoreController(context: Context) {
     fun loginGlobalEmail(email: String, code: String) {
         if (authBusy) return
         authBusy = true
+        globalRiskControlHint = null
+        val ticket = globalEmailTicket
         authWorker.execute {
             val result = runCatching {
                 val cfg = currentConfig(StoreRegion.GLOBAL)
-                val auth = client.loginGlobalEmail(email, code, cfg)
+                val auth = client.loginGlobalEmail(email, code, cfg, ticket = ticket)
                 val account = SignedInAccount(
                     region = StoreRegion.GLOBAL,
                     auth = auth,
@@ -673,11 +731,16 @@ class SpatialStoreController(context: Context) {
                 result.onSuccess { account ->
                     globalAccount = account
                     globalCodeSent = false
+                    globalEmailTicket = null
+                    globalRiskControlHint = null
                     loginDialogRegion = null
                     showBanner("全球区账号已登录：${account.displayLabel}", isError = false)
                     refreshSelectedDetail()
                 }.onFailure { err ->
-                    showBanner(err.message ?: "全球区登录失败", isError = true)
+                    if (err is RiskControlException) {
+                        globalRiskControlHint = err.message
+                    }
+                    showBanner(err.message ?: "全球区登录失败，建议改用官方网页登录", isError = true)
                 }
             }
         }
@@ -768,6 +831,9 @@ class SpatialStoreController(context: Context) {
                     cnSmsTicket = null
                 } else {
                     globalAccount = account
+                    globalCodeSent = false
+                    globalEmailTicket = null
+                    globalRiskControlHint = null
                 }
                 showBanner("${region.labelZh}已通过官方网页登录：$displayLabel", isError = false)
                 refreshSelectedDetail()
@@ -809,6 +875,8 @@ class SpatialStoreController(context: Context) {
                 } else {
                     globalAccount = null
                     globalCodeSent = false
+                    globalEmailTicket = null
+                    globalRiskControlHint = null
                 }
                 showBanner("已退出${region.labelZh}账号", isError = false)
                 refreshSelectedDetail()
@@ -907,6 +975,7 @@ class SpatialStoreController(context: Context) {
                     }
                 }
                 trackedApps.remember(detail.target, detail.region)
+                lastDownloadedForInstall = Triple(detail.packageName, detail.name, apkFile)
                 val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
                 postMain {
                     downloadTask = downloadTask?.copy(
@@ -919,6 +988,13 @@ class SpatialStoreController(context: Context) {
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
+                    if (error is RegionOfferRestrictedException) {
+                        regionRestrictedPrompt = RegionRestrictedPrompt(
+                            item = error.item,
+                            message = error.message ?: "PICO 全球区返回 110004 地区限制",
+                            errorCode = error.errorCode,
+                        )
+                    }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
                 }
             }
@@ -983,6 +1059,7 @@ class SpatialStoreController(context: Context) {
                     }
                 }
                 trackedApps.remember(detail.target, detail.region)
+                lastDownloadedForInstall = Triple(detail.packageName, detail.name, apkFile)
                 val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
                 postMain {
                     downloadTask = downloadTask?.copy(
@@ -995,6 +1072,13 @@ class SpatialStoreController(context: Context) {
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
+                    if (error is RegionOfferRestrictedException) {
+                        regionRestrictedPrompt = RegionRestrictedPrompt(
+                            item = error.item,
+                            message = error.message ?: "PICO 全球区返回 110004 地区限制",
+                            errorCode = error.errorCode,
+                        )
+                    }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
                 }
             }
@@ -1008,6 +1092,71 @@ class SpatialStoreController(context: Context) {
     fun openInstallPermissionSettings() {
         showInstallPermissionDialog = false
         installer.openInstallPermissionSettings()
+    }
+
+    fun dismissConflictInstallDialog() {
+        pendingConflictInstall = null
+    }
+
+    fun requestUninstallForConflict() {
+        val pending = pendingConflictInstall ?: return
+        pendingConflictInstall = pending.copy(waitingUninstallResume = true)
+        if (!installer.requestUninstall(pending.packageName)) {
+            showBanner("无法拉起系统卸载界面，请在头显应用管理中手动卸载 ${pending.appName} 后返回本应用", isError = true)
+        }
+    }
+
+    fun retryPendingConflictInstall() {
+        val pending = pendingConflictInstall ?: return
+        if (!pending.apkFile.isFile) {
+            pendingConflictInstall = null
+            showBanner("缓存安装包已清理，请重新点击下载安装", isError = true)
+            return
+        }
+        val stillInstalled = scanner.readInstalled(pending.packageName) != null
+        if (stillInstalled) {
+            showBanner("检测到本机仍存在旧版「${pending.appName}」，请先完成卸载后再继续安装", isError = true)
+            return
+        }
+        pendingConflictInstall = null
+        val size = pending.apkFile.length()
+        downloadTask = DownloadTaskState(
+            appName = pending.appName,
+            packageName = pending.packageName,
+            region = activeRegion,
+            phaseLabel = "旧版已卸载，正在直接安装已校验的官方安装包...",
+            receivedBytes = size,
+            totalBytes = size,
+        )
+        downloadWorker.execute {
+            try {
+                lastDownloadedForInstall = Triple(pending.packageName, pending.appName, pending.apkFile)
+                installer.installApk(pending.apkFile, pending.packageName)
+            } catch (error: Exception) {
+                postMain {
+                    downloadTask = null
+                    showBanner("继续安装失败：${error.message ?: "请重试"}", isError = true)
+                }
+            }
+        }
+    }
+
+    fun dismissRegionRestrictedPrompt() {
+        regionRestrictedPrompt = null
+    }
+
+    fun openWebClaimForRestrictedPrompt() {
+        val prompt = regionRestrictedPrompt ?: return
+        regionRestrictedPrompt = null
+        openWebStorePurchase(prompt.item)
+        showBanner("请在官方网页点击免费获取，完成后关闭窗口会自动刷新入库状态", isError = false)
+    }
+
+    fun openMirrorWebForRestrictedPrompt() {
+        val prompt = regionRestrictedPrompt ?: return
+        regionRestrictedPrompt = null
+        val url = "${DualRegionProtocol.WEB_MIRROR_HOST}/detail?region=${prompt.item.region.wireName}&device=${activeDevice.code}&itemId=${prompt.item.itemId}&package=${prompt.item.packageName}"
+        openInSystemBrowser(url)
     }
 
     fun openWebStorePurchase(detail: PublicItem) {
@@ -1065,9 +1214,49 @@ class SpatialStoreController(context: Context) {
     // ---- Local Installed App Scan & Cross-Region Update Detection ----
 
     fun refreshInstalledSnapshot() {
+        reconcileInstalledState()
+    }
+
+    fun reconcileInstalledState(changedPackage: String? = null) {
         val extra = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
         val scanned = scanner.scanCandidateApps(extraKnownPackages = extra)
-        installedByPackage = scanned.associateBy { it.packageName }
+        val freshMap = scanned.associateBy { it.packageName }
+        installedByPackage = freshMap
+
+        selectedDetail?.let { detail ->
+            selectedDetailInstalled = freshMap[detail.packageName] ?: scanner.readInstalled(detail.packageName)
+        }
+
+        if (availableUpdates.isNotEmpty() || upToDateApps.isNotEmpty()) {
+            val combined = (availableUpdates + upToDateApps).distinctBy { it.installed.packageName }
+            val nextUpdates = mutableListOf<AppUpdateCandidate>()
+            val nextUpToDate = mutableListOf<AppUpdateCandidate>()
+            for (candidate in combined) {
+                val pkg = candidate.installed.packageName
+                val fresh = freshMap[pkg] ?: scanner.readInstalled(pkg) ?: continue
+                val stillHasUpdate = candidate.remote.versionCode > fresh.versionCode
+                val refreshedCandidate = candidate.copy(installed = fresh, hasUpdate = stillHasUpdate)
+                if (stillHasUpdate) nextUpdates += refreshedCandidate else nextUpToDate += refreshedCandidate
+            }
+            availableUpdates = nextUpdates.sortedBy { it.remote.name.lowercase() }
+            upToDateApps = nextUpToDate.sortedBy { it.remote.name.lowercase() }
+        }
+
+        if (changedPackage != null && unmatchedInstalledApps.any { it.packageName == changedPackage }) {
+            val fresh = freshMap[changedPackage] ?: scanner.readInstalled(changedPackage)
+            unmatchedInstalledApps = if (fresh == null) {
+                unmatchedInstalledApps.filterNot { it.packageName == changedPackage }
+            } else {
+                unmatchedInstalledApps.map { if (it.packageName == changedPackage) fresh else it }
+            }
+        }
+
+        val conflict = pendingConflictInstall
+        if (conflict != null && conflict.waitingUninstallResume &&
+            freshMap[conflict.packageName] == null && scanner.readInstalled(conflict.packageName) == null
+        ) {
+            retryPendingConflictInstall()
+        }
     }
 
     fun scanLocalAndCheckUpdates() {

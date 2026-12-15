@@ -180,10 +180,11 @@ class SsoWebLoginActivity : ComponentActivity() {
     private fun checkCapturedCookies() {
         if (!capturing.compareAndSet(false, true)) return
         val cm = CookieManager.getInstance()
+        // Read .picovr.com first and .picoxr.com last so .picoxr.com session cookies win on overlap.
         val domains = if (region == StoreRegion.CN) {
-            listOf("https://sso.picoxr.com", "https://store.picoxr.com", "https://appstore-cn.picoxr.com", "https://matrix-cn.picovr.com")
+            listOf("https://matrix-cn.picovr.com", "https://appstore-cn.picoxr.com", "https://store.picoxr.com", "https://sso.picoxr.com")
         } else {
-            listOf("https://sso-global.picoxr.com", "https://store-global.picoxr.com", "https://appstore-us.picoxr.com", "https://matrix-us.picovr.com")
+            listOf("https://matrix-us.picovr.com", "https://appstore-us.picoxr.com", "https://store-global.picoxr.com", "https://sso-global.picoxr.com")
         }
         val merged = linkedMapOf<String, String>()
         domains.forEach { domain ->
@@ -202,7 +203,7 @@ class SsoWebLoginActivity : ComponentActivity() {
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
                 verified.onSuccess { info ->
-                    val finalAuth = probe.copy(uid = info.uid)
+                    val finalAuth = probe.copy(uid = info.uid, token = info.token)
                     (application as? P4StoreApplication)?.storeController?.completeWebSsoLogin(
                         region = region,
                         auth = finalAuth,

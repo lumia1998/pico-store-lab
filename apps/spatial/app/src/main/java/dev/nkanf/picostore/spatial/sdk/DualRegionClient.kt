@@ -43,8 +43,8 @@ object HttpStoreTransport : StoreTransport {
                 val connection = URL(request.url).openConnection() as HttpURLConnection
                 try {
                     connection.requestMethod = request.method
-                    connection.connectTimeout = 25_000
-                    connection.readTimeout = 25_000
+                    connection.connectTimeout = request.timeoutMs
+                    connection.readTimeout = request.timeoutMs
                     connection.instanceFollowRedirects = request.followRedirects
                     request.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
                     if (request.method == "POST") {
@@ -90,10 +90,10 @@ class DualRegionClient(
     ): SearchPage {
         if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror && nextId == 1) {
             val mirrored = runCatching {
-                val resp = transport.execute(DualRegionProtocol.webMirrorSearchRequest(word, config), 1)
+                val resp = transport.execute(DualRegionProtocol.webMirrorSearchRequest(word, config).copy(timeoutMs = 8_000), 1)
                 DualRegionProtocol.parseWebMirrorSearchResults(resp.body, config.region)
             }.getOrNull()
-            if (mirrored != null && mirrored.items.isNotEmpty()) {
+            if (mirrored != null) {
                 return mirrored
             }
         }
@@ -152,14 +152,26 @@ class DualRegionClient(
         return SectionPage(merged.values.toList(), hasMore)
     }
 
-    fun webMirrorCatalogByPackage(config: StoreConfig): Map<String, PublicItem> {
-        val resp = transport.execute(DualRegionProtocol.webMirrorCatalogRequest(config), 1)
+    fun webMirrorCatalogByPackage(config: StoreConfig, timeoutMs: Int = 10_000): Map<String, PublicItem> {
+        val resp = transport.execute(DualRegionProtocol.webMirrorCatalogRequest(config).copy(timeoutMs = timeoutMs), 1)
         return DualRegionProtocol.parseWebMirrorCatalog(resp.body, config).associateBy { it.packageName }
     }
 
     fun itemByPackage(packageName: String, config: StoreConfig, auth: PicoAuth? = null): PublicItem =
         DualRegionProtocol.parseItemByPackage(
             transport.execute(DualRegionProtocol.itemByPackageRequest(packageName, config, auth), 2).body,
+            expectedPackageName = packageName,
+            config = config,
+        )
+
+    fun itemByPackageFast(
+        packageName: String,
+        config: StoreConfig,
+        auth: PicoAuth? = null,
+        timeoutMs: Int = 5_000,
+    ): PublicItem =
+        DualRegionProtocol.parseItemByPackage(
+            transport.execute(DualRegionProtocol.itemByPackageRequest(packageName, config, auth).copy(timeoutMs = timeoutMs), 1).body,
             expectedPackageName = packageName,
             config = config,
         )
@@ -213,10 +225,16 @@ class DualRegionClient(
 
     private fun candidateConfigsForDownload(config: StoreConfig): List<StoreConfig> = buildList {
         add(config)
-        // PICO 4 Pro (A8A10) is China-exclusive hardware; some Global offers only map to PICO 4 (A8110)
-        // while both headsets share the exact same APK binaries.
-        if (config.region == StoreRegion.GLOBAL && config.deviceName == PicoDevice.PICO_4_PRO.code) {
-            add(config.copy(deviceName = PicoDevice.PICO_4.code))
+        if (config.region == StoreRegion.GLOBAL) {
+            when (config.deviceName) {
+                PicoDevice.PICO_4_PRO.code -> {
+                    add(config.copy(deviceName = PicoDevice.PICO_4.code))
+                    add(config.copy(deviceName = PicoDevice.PICO_4_ULTRA.code))
+                }
+                PicoDevice.SPACE_PRO.code -> {
+                    add(config.copy(deviceName = PicoDevice.PICO_4_ULTRA.code))
+                }
+            }
         }
     }
 
@@ -283,15 +301,20 @@ class DualRegionClient(
                 if (code == 10006 || code == 10005 || code == 10001) {
                     return err
                 }
+                if (code != 110004 && code != 11004 && code != 110005) {
+                    return err
+                }
             }
         }
         val apiErr = firstError as? StoreApiException
         if (apiErr?.errorCode == 110004 || apiErr?.errorCode == 11004) {
-            return StoreApiException(
-                "该免费应用在当前账号地区或网络下无法自动领取入库（错误码 ${apiErr.errorCode}）。" +
-                    "可先点应用详情页「网页商店详情」手动免费领取，或前往 pico.kanglives.top 领取入库后再回来直连下载。",
-                apiErr.errorCode,
-                apiErr,
+            return RegionOfferRestrictedException(
+                item = item,
+                message = "PICO 全球区拒绝了本次免费入库请求（错误码 ${apiErr.errorCode}：no offer in this region）。" +
+                    "中国大陆 IP 直连 PICO 全球区下单接口常触发地区围栏（上游 Web 版因服务器位于海外不受影响）。" +
+                    "请开启海外代理后重试，或点击「网页商店领取」/「pico.kanglives.top」完成免费入库后回来直连 PICO CDN 下载。",
+                errorCode = apiErr.errorCode,
+                cause = apiErr,
             )
         }
         return firstError
@@ -371,27 +394,48 @@ class DualRegionClient(
             "KRW",
             "AUD",
             "CAD",
+            "MYR",
+            "THB",
+            "BRL",
+            "MXN",
+            "CNY",
         )
     }
 
-    fun sendGlobalEmailCode(email: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)) {
+    fun sendGlobalEmailCode(email: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)): GlobalEmailTicket {
         val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("send-code", email, null, config), 1)
         parseMatrixAccountData(response.body)
+        return GlobalEmailTicket(cookies = response.setCookies())
     }
 
-    fun loginGlobalEmail(email: String, code: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)): PicoAuth {
-        val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("login", email, code, config), 1)
+    fun loginGlobalEmail(
+        email: String,
+        code: String,
+        config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL),
+        ticket: GlobalEmailTicket? = null,
+    ): PicoAuth {
+        val response = transport.execute(
+            DualRegionProtocol.globalEmailAccountRequest("login", email, code, config, cookies = ticket?.cookies.orEmpty()),
+            1,
+        )
         val data = parseMatrixAccountData(response.body)
-        val cookies = response.setCookies()
+        val cookies = linkedMapOf<String, String>()
+        ticket?.cookies?.let(cookies::putAll)
+        cookies.putAll(response.setCookies())
+        val persisted = DualRegionProtocol.extractPersistableCookies(cookies).ifEmpty { cookies }
         val uid = data.optString("user_id_str").ifBlank { data.opt("user_id")?.toString() ?: "0" }
-        val auth = PicoAuth(
+        val candidate = PicoAuth(
             uid = uid,
             token = response.header("x-tt-token"),
-            cookies = cookies,
+            cookies = persisted,
             region = StoreRegion.GLOBAL,
         )
-        if (!auth.isUsable) throw StoreApiException("全球区登录未返回有效会话凭据")
-        return auth
+        if (!candidate.isUsable) throw StoreApiException("全球区登录未返回有效会话凭据，请改用官方网页登录")
+        if (candidate.uid == "0" || candidate.uid.isBlank()) {
+            val verified = runCatching { verifyAccount(candidate, config) }.getOrNull()
+            if (verified != null) return candidate.copy(uid = verified.uid, token = candidate.token.ifBlank { verified.token })
+        }
+        return candidate
     }
 
     fun sendCnSmsCode(
@@ -476,7 +520,9 @@ class DualRegionClient(
 
     fun verifyAccount(auth: PicoAuth, config: StoreConfig): VerifiedAccountInfo {
         val response = transport.execute(DualRegionProtocol.accountInfoRequest(auth, config), 2)
-        return DualRegionProtocol.parseAccountInfo(response.body)
+        val info = DualRegionProtocol.parseAccountInfo(response.body)
+        val token = response.header("x-tt-token")
+        return if (token.isNotBlank()) info.copy(token = token) else info
     }
 
     private fun followSsoRedirects(startUrl: String, cookies: MutableMap<String, String>, config: StoreConfig) {
@@ -511,12 +557,16 @@ class DualRegionClient(
     }
 
     private fun parseMatrixAccountData(body: String): JSONObject {
-        val root = JSONObject(body)
+        val root = runCatching { JSONObject(body) }.getOrElse {
+            throw RiskControlException("全球区账号接口返回异常，请点击下方「打开全球区官方网页登录」")
+        }
         if (root.optString("message") != "success") {
             val data = root.optJSONObject("data")
-            val code = data?.optInt("error_code", -1)
+            val code = data?.optInt("error_code", -1) ?: -1
             val desc = data?.optString("description").orEmpty()
-            throw StoreApiException("账号请求被拒绝（${code ?: "?"}）${if (desc.isNotBlank()) "：$desc" else ""}", code)
+            val hasCaptcha = data?.optString("captcha").orEmpty().isNotBlank() ||
+                data?.optString("desc_url").orEmpty().isNotBlank()
+            throw DualRegionProtocol.classifyGlobalMatrixError(code, desc, hasCaptcha)
         }
         return root.optJSONObject("data") ?: JSONObject()
     }

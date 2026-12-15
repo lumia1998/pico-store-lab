@@ -451,17 +451,14 @@ object DualRegionProtocol {
 
     fun freeAcquisitionRequest(auth: PicoAuth, item: PublicItem, config: StoreConfig): RequestSpec {
         require(item.isFree && item.currency.isNotBlank()) { "free app price and currency required" }
-        val body = JSONObject()
-            .put("item_id", BigInteger(item.itemId))
-            .put("is_free_entitlment", true)
-            .put("currency", item.currency)
-            .put("amount", item.price.ifBlank { "0" })
-            .put("support_cross_pay", false)
+        require(StoreTarget.ITEM_ID_REGEX.matches(item.itemId)) { "valid PICO item ID required" }
+        val amount = item.price.ifBlank { "0" }
+        val body = "{\"item_id\":${item.itemId},\"is_free_entitlment\":true,\"currency\":${JSONObject.quote(item.currency)},\"amount\":${JSONObject.quote(amount)},\"support_cross_pay\":false}"
         return RequestSpec(
             url = storeUrl("/api/app/v1/item/price", config, uid = auth.uid),
             method = "POST",
             headers = storeHeaders(config, auth),
-            body = body.toString(),
+            body = body,
         )
     }
 
@@ -512,7 +509,13 @@ object DualRegionProtocol {
         return DownloadInfo(target.itemId, target.packageName, version, pkg.optString("version"), size, md5.lowercase(), url)
     }
 
-    fun globalEmailAccountRequest(kind: String, email: String, code: String? = null, config: StoreConfig): RequestSpec {
+    fun globalEmailAccountRequest(
+        kind: String,
+        email: String,
+        code: String? = null,
+        config: StoreConfig,
+        cookies: Map<String, String> = emptyMap(),
+    ): RequestSpec {
         require(config.region == StoreRegion.GLOBAL) { "email OTP is for the Global region" }
         require(Regex("^\\S+@\\S+\\.\\S+$").matches(email.trim())) { "请输入有效的邮箱地址" }
         require(kind == "send-code" || kind == "login") { "unknown account action" }
@@ -543,10 +546,17 @@ object DualRegionProtocol {
                 "email_logic_type" to "0",
             )
         }
+        val headers = buildMap {
+            put("Content-Type", "application/x-www-form-urlencoded")
+            put("Accept", "application/json, text/plain, */*")
+            if (cookies.isNotEmpty()) {
+                put("Cookie", cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
+            }
+        }
         return RequestSpec(
             url = "${config.accountHost.trimEnd('/')}$path?$query",
             method = "POST",
-            headers = mapOf("Content-Type" to "application/x-www-form-urlencoded"),
+            headers = headers,
             body = formBody(fields),
         )
     }
@@ -711,6 +721,25 @@ object DualRegionProtocol {
 
     fun hasSessionCookie(cookies: Map<String, String>): Boolean =
         SESSION_COOKIE_NAMES.any { !cookies[it].isNullOrBlank() }
+
+    fun classifyGlobalMatrixError(errorCode: Int, description: String, hasCaptcha: Boolean = false): StoreApiException {
+        val descSuffix = if (description.isNotBlank()) "：$description" else ""
+        if (hasCaptcha || errorCode in setOf(7, 16, 1027, 1051, 1052, 1105, 1109, 1110)) {
+            return RiskControlException(
+                "全球区邮箱直登触发 PICO 安全验证/风控（错误码 $errorCode$descSuffix），请直接点击下方「打开全球区官方网页登录」完成验证。",
+                errorCode,
+            )
+        }
+        return when (errorCode) {
+            1009, 1202 -> StoreApiException("邮箱验证码错误或已过期（$errorCode）$descSuffix", errorCode)
+            1031 -> StoreApiException("邮箱地址格式无效（$errorCode）$descSuffix", errorCode)
+            1005, 1011 -> StoreApiException("未找到该全球区邮箱账号（$errorCode），如使用 Google/第三方或密码登录请改用官方网页登录", errorCode)
+            else -> RiskControlException(
+                "全球区邮箱直登失败（错误码 $errorCode$descSuffix），建议点击下方「打开全球区官方网页登录」。",
+                errorCode,
+            )
+        }
+    }
 
     fun classifyCnSsoError(errorCode: Int, description: String): StoreApiException {
         val descSuffix = if (description.isNotBlank()) "：$description" else ""

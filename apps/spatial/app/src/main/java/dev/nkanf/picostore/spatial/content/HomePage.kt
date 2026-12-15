@@ -227,6 +227,18 @@ fun SpatialStoreShell(controller: SpatialStoreController) {
     if (controller.showInstallPermissionDialog) {
         InstallPermissionDialog(controller = controller)
     }
+
+    if (controller.showSelfUpdateDialog && controller.selfUpdateResult?.hasUpdate == true) {
+        SelfUpdatePromptDialog(controller = controller)
+    }
+
+    controller.pendingConflictInstall?.let { pending ->
+        ConflictInstallDialog(pending = pending, controller = controller)
+    }
+
+    controller.regionRestrictedPrompt?.let { prompt ->
+        RegionRestrictedDialog(prompt = prompt, controller = controller)
+    }
 }
 
 @Composable

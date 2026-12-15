@@ -120,6 +120,7 @@ data class RequestSpec(
     val headers: Map<String, String> = emptyMap(),
     val body: String = "",
     val followRedirects: Boolean = true,
+    val timeoutMs: Int = 25_000,
 )
 
 data class StoreTarget(
@@ -221,9 +222,14 @@ data class CnSmsTicket(
     val cookies: Map<String, String>,
 )
 
+data class GlobalEmailTicket(
+    val cookies: Map<String, String> = emptyMap(),
+)
+
 data class VerifiedAccountInfo(
     val uid: String,
     val displayName: String,
+    val token: String = "",
 )
 
 open class StoreApiException(
@@ -236,6 +242,13 @@ class RiskControlException(
     message: String,
     errorCode: Int? = null,
 ) : StoreApiException(message, errorCode)
+
+class RegionOfferRestrictedException(
+    val item: PublicItem,
+    message: String,
+    errorCode: Int? = 110004,
+    cause: Throwable? = null,
+) : StoreApiException(message, errorCode, cause)
 
 fun isFreePrice(price: String?): Boolean {
     val trimmed = price?.trim().orEmpty()

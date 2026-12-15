@@ -80,7 +80,9 @@ import dev.nkanf.picostore.p4.sdk.PublicItem
 import dev.nkanf.picostore.p4.sdk.StoreRegion
 import dev.nkanf.picostore.p4.sdk.formatPriceDisplay
 import dev.nkanf.picostore.p4.state.NavDestination
+import dev.nkanf.picostore.p4.state.PendingConflictInstall
 import dev.nkanf.picostore.p4.state.PriceFilter
+import dev.nkanf.picostore.p4.state.RegionRestrictedPrompt
 import dev.nkanf.picostore.p4.state.SpatialStoreController
 import java.util.Locale
 
@@ -163,6 +165,18 @@ fun P4StoreRoot(controller: SpatialStoreController) {
                                 }
                             },
                         )
+                    }
+
+                    if (controller.showSelfUpdateDialog && controller.selfUpdateResult?.hasUpdate == true) {
+                        P4SelfUpdateDialog(controller = controller, density = scaledDensity)
+                    }
+
+                    controller.pendingConflictInstall?.let { pending ->
+                        P4ConflictInstallDialog(pending = pending, controller = controller, density = scaledDensity)
+                    }
+
+                    controller.regionRestrictedPrompt?.let { prompt ->
+                        P4RegionRestrictedDialog(prompt = prompt, controller = controller, density = scaledDensity)
                     }
                 }
             }
@@ -1531,9 +1545,34 @@ private fun P4GlobalAccountCard(
                     onLogout = { controller.logout(StoreRegion.GLOBAL) },
                 )
             } else {
+                controller.globalRiskControlHint?.let { hint ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = P4Palette.BgCardRaised,
+                        border = BorderStroke(1.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(hint, color = P4Palette.StatusError, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text("网页登录", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 val emailSection: @Composable (Modifier) -> Unit = { mod ->
                     Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("邮箱验证码登录", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("方式二：邮箱验证码直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         P4CompactInput(
                             value = email,
                             onValueChange = { email = it },
@@ -1558,27 +1597,27 @@ private fun P4GlobalAccountCard(
                                 Text(if (controller.globalCodeSent) "重发" else "发验证码", fontSize = 12.sp)
                             }
                         }
-                        Button(
+                        OutlinedButton(
                             onClick = { controller.loginGlobalEmail(email, emailCode) },
                             enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
                             shape = RoundedCornerShape(9.dp),
                             modifier = Modifier.fillMaxWidth().height(38.dp),
                         ) {
-                            Text(if (controller.authBusy) "正在登录..." else "登录全球区", fontSize = 12.5.sp)
+                            Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区", fontSize = 12.5.sp)
                         }
                     }
                 }
 
                 val ssoSection: @Composable (Modifier) -> Unit = { mod ->
                     Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("备选方式：官方网页登录", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("方式一：官方网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "在内置全球官网登录页完成登录并自动保存全球区会话。",
+                            "支持邮箱/密码/验证码/滑块验证，不易触发风控，完成后自动保存全球区会话。",
                             color = P4Palette.TextSecondary,
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                         )
-                        OutlinedButton(
+                        Button(
                             onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
                             enabled = !controller.authBusy,
                             shape = RoundedCornerShape(9.dp),
@@ -1595,13 +1634,13 @@ private fun P4GlobalAccountCard(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        emailSection(Modifier.weight(1.25f))
                         ssoSection(Modifier.weight(1f))
+                        emailSection(Modifier.weight(1.25f))
                     }
                 } else {
-                    emailSection(Modifier.fillMaxWidth())
-                    HorizontalDivider(color = P4Palette.BorderSubtle)
                     ssoSection(Modifier.fillMaxWidth())
+                    HorizontalDivider(color = P4Palette.BorderSubtle)
+                    emailSection(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -1660,6 +1699,250 @@ private fun P4QuickLoginDialog(region: StoreRegion, controller: SpatialStoreCont
                             onClick = { controller.dismissLoginDialog() },
                             shape = RoundedCornerShape(9.dp),
                             modifier = Modifier.height(36.dp),
+                        ) {
+                            Text("关闭", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun P4SelfUpdateDialog(controller: SpatialStoreController, density: Density) {
+    val latest = controller.selfUpdateResult?.latest ?: return
+    val sizeText = latest.sizeBytes.takeIf { it > 0L }?.let { bytes ->
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+    Dialog(
+        onDismissRequest = { controller.dismissSelfUpdateDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        CompositionLocalProvider(LocalDensity provides density) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = P4Palette.BgCard,
+                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .widthIn(max = 560.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "发现客户端新版本 v${latest.versionName}",
+                        color = P4Palette.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = buildString {
+                            append("当前版本：v${controller.appVersionName} → 最新版本：v${latest.versionName}")
+                            if (sizeText != null) append("（$sizeText）")
+                            append("\n来源：${latest.sourceLabel} · 下载后自动校验 SHA-256 原地升级")
+                        },
+                        color = P4Palette.TextSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                    )
+                    if (latest.notes.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = P4Palette.BgRoot,
+                            border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = latest.notes,
+                                color = P4Palette.TextPrimary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("下载线路：", color = P4Palette.TextSecondary, fontSize = 12.sp)
+                        UpdateMirrorMode.entries.forEach { mode ->
+                            val selected = controller.selfUpdateMirrorMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) P4Palette.PrimarySurface else P4Palette.BgCardRaised)
+                                    .clickable { controller.selectSelfUpdateMirrorMode(mode) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = mode.labelZh,
+                                    color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { controller.dismissSelfUpdateDialog() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                        ) {
+                            Text("稍后再说", fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = { controller.downloadAndInstallSelfUpdate() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                        ) {
+                            Text("立即更新本体", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialStoreController, density: Density) {
+    Dialog(
+        onDismissRequest = { controller.dismissConflictInstallDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        CompositionLocalProvider(LocalDensity provides density) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = P4Palette.BgCard,
+                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .widthIn(max = 560.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "签名冲突 · 需先卸载旧版",
+                        color = P4Palette.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "本机已安装的「${pending.appName}」来自其他渠道，签名与 PICO 官方商店包不一致，Android 系统禁止直接覆盖更新。",
+                        color = P4Palette.TextPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                    Text(
+                        text = "官方新版 APK 已下载并校验完毕，无需重新下载。点击「先卸载旧版」并在系统弹窗确认卸载，返回本应用后将自动继续安装（卸载旧版会清除该应用本地数据）。",
+                        color = P4Palette.TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                    if (pending.detailMessage.isNotBlank()) {
+                        Text(
+                            text = "系统提示：${pending.detailMessage}",
+                            color = P4Palette.TextMuted,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    Button(
+                        onClick = { controller.requestUninstallForConflict() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                    ) {
+                        Text("先卸载旧版（卸载后自动安装新版）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { controller.dismissConflictInstallDialog() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(38.dp),
+                        ) {
+                            Text("取消", fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { controller.retryPendingConflictInstall() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(38.dp),
+                        ) {
+                            Text("已卸载，立即安装", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller: SpatialStoreController, density: Density) {
+    Dialog(
+        onDismissRequest = { controller.dismissRegionRestrictedPrompt() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        CompositionLocalProvider(LocalDensity provides density) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = P4Palette.BgCard,
+                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .widthIn(max = 560.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "全球区地区限制（${prompt.errorCode ?: 110004}）",
+                        color = P4Palette.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = prompt.message,
+                        color = P4Palette.TextSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                    )
+                    Button(
+                        onClick = { controller.openWebClaimForRestrictedPrompt() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                    ) {
+                        Text("打开官方网页商店免费领取", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { controller.openMirrorWebForRestrictedPrompt() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(38.dp),
+                        ) {
+                            Text("前往 pico.kanglives.top", fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { controller.dismissRegionRestrictedPrompt() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(38.dp),
                         ) {
                             Text("关闭", fontSize = 12.5.sp)
                         }

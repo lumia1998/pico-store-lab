@@ -14,6 +14,7 @@ import dev.nkanf.picostore.p4.sdk.StoreTarget
 import org.json.JSONObject
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 data class InstalledAppInfo(
     val packageName: String,
@@ -153,11 +154,14 @@ class CrossRegionUpdateChecker(
         val cnConfig = StoreConfig.forRegion(StoreRegion.CN, device)
         val globalConfig = StoreConfig.forRegion(StoreRegion.GLOBAL, device)
         val globalMirrorCatalog: Map<String, PublicItem> = if (useGlobalWebMirror) {
-            runCatching { client.webMirrorCatalogByPackage(globalConfig) }.getOrDefault(emptyMap())
+            runCatching { client.webMirrorCatalogByPackage(globalConfig, timeoutMs = 8_000) }.getOrDefault(emptyMap())
         } else {
             emptyMap()
         }
-        val pool = Executors.newFixedThreadPool(4)
+        val poolSize = minOf(8, installedApps.size).coerceAtLeast(1)
+        val pool = Executors.newFixedThreadPool(poolSize)
+        val globalDirectTransportFailures = AtomicInteger(0)
+        val cnDirectTransportFailures = AtomicInteger(0)
         try {
             val total = installedApps.size
             var completed = 0
@@ -175,6 +179,8 @@ class CrossRegionUpdateChecker(
                             useGlobalWebMirror = useGlobalWebMirror,
                             globalMirrorCatalog = globalMirrorCatalog,
                             trackedApps = trackedApps,
+                            cnDirectTransportFailures = cnDirectTransportFailures,
+                            globalDirectTransportFailures = globalDirectTransportFailures,
                         )
                         synchronized(lock) {
                             completed++
@@ -218,18 +224,41 @@ class CrossRegionUpdateChecker(
         useGlobalWebMirror: Boolean,
         globalMirrorCatalog: Map<String, PublicItem>,
         trackedApps: TrackedAppsStore?,
+        cnDirectTransportFailures: AtomicInteger,
+        globalDirectTransportFailures: AtomicInteger,
     ): AppUpdateCandidate? {
-        val cnItem = runCatching { client.itemByPackage(app.packageName, cnConfig, cnAuth) }.getOrNull()
-        var globalItem = runCatching { client.itemByPackage(app.packageName, globalConfig, globalAuth) }.getOrNull()
+        val cnItem = if (cnDirectTransportFailures.get() < 3) {
+            val result = runCatching { client.itemByPackageFast(app.packageName, cnConfig, cnAuth, timeoutMs = 4_500) }
+            val err = result.exceptionOrNull()
+            if (err != null && (err as? dev.nkanf.picostore.p4.sdk.StoreApiException)?.errorCode == null) {
+                cnDirectTransportFailures.incrementAndGet()
+            } else if (err == null) {
+                cnDirectTransportFailures.set(0)
+            }
+            result.getOrNull()
+        } else {
+            null
+        }
+
+        // When Global mirror is enabled, match the preloaded catalog in O(1) first so China IPs never stall
+        // waiting for 30+ blocked appstore-us.picoxr.com lookups.
+        var globalItem: PublicItem? = if (useGlobalWebMirror) globalMirrorCatalog[app.packageName] else null
+        if (globalItem == null && globalDirectTransportFailures.get() < 2) {
+            val result = runCatching { client.itemByPackageFast(app.packageName, globalConfig, globalAuth, timeoutMs = 4_500) }
+            val err = result.exceptionOrNull()
+            if (err != null && (err as? dev.nkanf.picostore.p4.sdk.StoreApiException)?.errorCode == null) {
+                globalDirectTransportFailures.incrementAndGet()
+            } else if (err == null) {
+                globalDirectTransportFailures.set(0)
+            }
+            globalItem = result.getOrNull()
+        }
         if (globalItem == null && useGlobalWebMirror) {
-            globalItem = globalMirrorCatalog[app.packageName]
-            if (globalItem == null) {
-                val trackedTarget = trackedApps?.trackedTarget(app.packageName)
-                if (trackedTarget != null) {
-                    globalItem = runCatching {
-                        client.item(trackedTarget, globalConfig, globalAuth, useGlobalWebMirror = true)
-                    }.getOrNull()
-                }
+            val trackedTarget = trackedApps?.trackedTarget(app.packageName)
+            if (trackedTarget != null) {
+                globalItem = runCatching {
+                    client.item(trackedTarget, globalConfig, globalAuth, useGlobalWebMirror = true)
+                }.getOrNull()
             }
             if (globalItem == null && cnItem == null && !app.isSystemApp &&
                 app.label.isNotBlank() && app.label != app.packageName

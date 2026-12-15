@@ -4,6 +4,8 @@ import dev.nkanf.picostore.p4.sdk.DualRegionClient
 import dev.nkanf.picostore.p4.sdk.DualRegionProtocol
 import dev.nkanf.picostore.p4.sdk.PicoAuth
 import dev.nkanf.picostore.p4.sdk.PicoDevice
+import dev.nkanf.picostore.p4.sdk.RegionOfferRestrictedException
+import dev.nkanf.picostore.p4.sdk.RiskControlException
 import dev.nkanf.picostore.p4.sdk.StoreApiException
 import dev.nkanf.picostore.p4.sdk.StoreConfig
 import dev.nkanf.picostore.p4.sdk.StoreRegion
@@ -320,6 +322,7 @@ class AppSelfUpdaterAndSearchTest {
             listOf(
                 "JPY" to PicoDevice.PICO_4_PRO.code,
                 "JPY" to PicoDevice.PICO_4.code,
+                "JPY" to PicoDevice.PICO_4_ULTRA.code,
                 "USD" to PicoDevice.PICO_4_PRO.code,
                 "USD" to PicoDevice.PICO_4.code,
             ),
@@ -346,9 +349,9 @@ class AppSelfUpdaterAndSearchTest {
             },
         )
         val err = runCatching { exhaustedClient.entitledDownloadInfo(target, auth, cfg, useGlobalWebMirror = true) }.exceptionOrNull()
-        assertTrue(err is StoreApiException)
+        assertTrue(err is RegionOfferRestrictedException)
         assertEquals(110004, (err as StoreApiException).errorCode)
-        assertTrue(err.message.orEmpty().contains("网页商店详情"))
+        assertTrue(err.message.orEmpty().contains("网页商店领取"))
         assertTrue(err.message.orEmpty().contains("pico.kanglives.top"))
 
         var authClaimCalls = 0
@@ -370,6 +373,66 @@ class AppSelfUpdaterAndSearchTest {
         assertTrue(authErr is StoreApiException)
         assertEquals(10006, (authErr as StoreApiException).errorCode)
         assertEquals(1, authClaimCalls)
+    }
+
+    @Test
+    fun globalEmailLoginForwardsSendCodeCookiesAndClassifiesRiskControl() {
+        var loginCookieHeader = ""
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/passport/email/send_code/") -> StoreResponse(
+                        status = 200,
+                        body = """{"message":"success","data":{}}""",
+                        headers = mapOf("Set-Cookie" to listOf("passport_csrf_token=csrf123; Path=/")),
+                    )
+                    req.url.contains("/passport/app/email/code_login/") -> {
+                        loginCookieHeader = req.headers["Cookie"].orEmpty()
+                        StoreResponse(
+                            status = 200,
+                            body = """{"message":"success","data":{"user_id_str":"555666"}}""",
+                            headers = mapOf("x-tt-token" to listOf("tok-global")),
+                        )
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val ticket = client.sendGlobalEmailCode("user@example.com")
+        assertEquals("csrf123", ticket.cookies["passport_csrf_token"])
+        val auth = client.loginGlobalEmail("user@example.com", "123456", ticket = ticket)
+        assertTrue(loginCookieHeader.contains("passport_csrf_token=csrf123"))
+        assertEquals("555666", auth.uid)
+        assertEquals("tok-global", auth.token)
+
+        val riskClient = DualRegionClient(
+            StoreTransport { _, _ ->
+                StoreResponse(200, """{"message":"error","data":{"error_code":1105,"description":"captcha required","captcha":"abc"}}""")
+            },
+        )
+        val riskErr = runCatching { riskClient.sendGlobalEmailCode("user@example.com") }.exceptionOrNull()
+        assertTrue(riskErr is RiskControlException)
+        assertEquals(1105, (riskErr as RiskControlException).errorCode)
+    }
+
+    @Test
+    fun mirrorEmptySearchDoesNotHammerBlockedDirectGlobalEndpoint() {
+        var directSearchCalls = 0
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search") -> StoreResponse(200, """{"items":[],"nextId":null}""")
+                    req.url.contains("/api/app/v2/search/aggregation") -> {
+                        directSearchCalls++
+                        throw IOException("should not call direct global search when mirror returned empty 200")
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val page = client.search("SomeSideloadedTool", StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO), useGlobalWebMirror = true)
+        assertTrue(page.items.isEmpty())
+        assertEquals(0, directSearchCalls)
     }
 
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =

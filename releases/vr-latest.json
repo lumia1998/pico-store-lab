@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.5",
-  "versionName": "0.1.5",
-  "versionCode": 6,
-  "publishedAt": "2026-12-14T20:25:00+08:00",
-  "notes": "1. 修复美区等外区账号下载未入库免费应用（如 VRChat）报 110004 (no offer in this region) 的问题：全球区 0 元免费入库自动按常见外区币种（USD / JPY / EUR / GBP / SGD / HKD / TWD / KRW / AUD / CAD）回退重试，并保持 is_free_entitlment=true & amount=0 零扣费约束；2. PICO 4 Pro（A8A10）全球区自动兼容回退同二进制架构的 PICO 4（A8110）获取权益与 PICO CDN 下载链；3. 保留 PICO 接口 msg 与 Android PackageInstaller 详细状态信息，失败原因更直观。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.5",
+  "tag": "vr-v0.1.6",
+  "versionName": "0.1.6",
+  "versionCode": 7,
+  "publishedAt": "2026-12-15T09:26:00+08:00",
+  "notes": "1. 更新扫描提速至数秒（8 线程 + 镜像直查 + 不可达熔断）且升级完成/返回前台立即同步为最新状态；2. 启动自动检测客户端本体更新并直接弹出升级提示窗；3. 第三方渠道旧包签名冲突（如 VRChat）弹窗支持一键卸载旧版并在返回后免重下自动续装官方新版；4. 全球区登录将官方网页 SSO 提升为首选，修复邮箱发码 Cookie 透传与风控提示引导；5. 全球区 110004 扩展多币种/机型回退并新增直达官方网页与 pico.kanglives.top 免费入库引导窗。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.6",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.5.apk",
-      "size": 34978401,
-      "sha256": "e8116641d4509c044808f1014fc4493f006e6aa946f547543bdcb6027057b922",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.5/pico-store-psp-os6-v0.1.5.apk"
+      "fileName": "pico-store-psp-os6-v0.1.6.apk",
+      "size": 35076733,
+      "sha256": "79fa16c59496e8279509e8c5d7056999e72104497e52dbdb1bc78398eacb4aa3",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.6/pico-store-psp-os6-v0.1.6.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.5.apk",
-      "size": 23297795,
-      "sha256": "3c11726fd45dafbe7d4c7d908b12d590b48c975e12fa0a6adcdbae9799dd04fb",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.5/pico-store-p4-series-os5-v0.1.5.apk"
+      "fileName": "pico-store-p4-series-os5-v0.1.6.apk",
+      "size": 23396111,
+      "sha256": "cd19b996eb99404930117e815a4c24f65f41daef2d171c67c546c66d8226e479",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.6/pico-store-p4-series-os5-v0.1.6.apk"
     }
   }
 }

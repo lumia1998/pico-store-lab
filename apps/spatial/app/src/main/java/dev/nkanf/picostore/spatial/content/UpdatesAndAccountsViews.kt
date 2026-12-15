@@ -54,6 +54,8 @@ import dev.nkanf.picostore.spatial.data.AppUpdateCandidate
 import dev.nkanf.picostore.spatial.data.SignedInAccount
 import dev.nkanf.picostore.spatial.data.UpdateMirrorMode
 import dev.nkanf.picostore.spatial.sdk.StoreRegion
+import dev.nkanf.picostore.spatial.state.PendingConflictInstall
+import dev.nkanf.picostore.spatial.state.RegionRestrictedPrompt
 import dev.nkanf.picostore.spatial.state.SpatialStoreController
 
 @Composable
@@ -715,7 +717,43 @@ fun GlobalAccountCard(
                 onLogout = { controller.logout(StoreRegion.GLOBAL) },
             )
         } else {
-            Text("邮箱验证码登录", style = PicoTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            val globalRiskHint = controller.globalRiskControlHint
+            if (globalRiskHint != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PicoTheme.colorScheme.fillSecondary)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(globalRiskHint, style = PicoTheme.typography.bodySmall, color = PicoTheme.colorScheme.error)
+                    Button(
+                        onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("立即使用全球区官方网页登录（支持滑块/密码）")
+                    }
+                }
+            }
+
+            Text("方式一：官方网页登录（推荐，支持密码/验证码/滑块）", style = PicoTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "若邮箱直登触发 PICO 风控或使用第三方/密码登录，推荐使用内置全球官网登录页，完成后自动保存会话。",
+                style = PicoTheme.typography.bodySmall,
+                color = PicoTheme.colorScheme.labelSecondary,
+            )
+            Button(
+                onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
+                enabled = !controller.authBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("打开全球区官方网页登录")
+            }
+
+            Divider(modifier = Modifier.fillMaxWidth())
+
+            Text("方式二：邮箱验证码直登", style = PicoTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             TextField(
                 value = email,
                 onValueChange = { email = it },
@@ -751,28 +789,12 @@ fun GlobalAccountCard(
                 onClick = { controller.loginGlobalEmail(email, emailCode) },
                 enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (controller.authBusy) "正在登录..." else "登录全球区")
-            }
-
-            Divider(modifier = Modifier.fillMaxWidth())
-
-            Text("备选方式：官方网页登录", style = PicoTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "支持在内置 PICO 全球官网登录页完成登录并自动保存全球区会话。",
-                style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelSecondary,
-            )
-            Button(
-                onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
-                enabled = !controller.authBusy,
-                modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PicoTheme.colorScheme.fillSecondary,
                     contentColor = PicoTheme.colorScheme.labelPrimary,
                 ),
             ) {
-                Text("打开全球区官方网页登录")
+                Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区")
             }
         }
     }
@@ -888,6 +910,197 @@ fun InstallPermissionDialog(controller: SpatialStoreController) {
                     onClick = { controller.openInstallPermissionSettings() },
                 ) {
                     Text("前往系统设置")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun SelfUpdatePromptDialog(controller: SpatialStoreController) {
+    val latest = controller.selfUpdateResult?.latest ?: return
+    val sizeText = latest.sizeBytes.takeIf { it > 0L }?.let { bytes ->
+        String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+    AlertDialog(
+        onDismissRequest = { controller.dismissSelfUpdateDialog() },
+        title = { Text("发现客户端新版本 v${latest.versionName}") },
+        content = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = buildString {
+                        append("当前版本：v${controller.appVersionName} → 最新版本：v${latest.versionName}")
+                        if (sizeText != null) append("（$sizeText）")
+                        append("\n检测来源：${latest.sourceLabel}，下载后自动校验 SHA-256 并原地升级。")
+                    },
+                    style = PicoTheme.typography.bodySmall,
+                    color = PicoTheme.colorScheme.labelSecondary,
+                )
+                if (latest.notes.isNotBlank()) {
+                    Text(
+                        text = latest.notes,
+                        style = PicoTheme.typography.bodyMediumMultiline,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("线路：", style = PicoTheme.typography.labelMedium, color = PicoTheme.colorScheme.labelSecondary)
+                    UpdateMirrorMode.entries.forEach { mode ->
+                        ToggleableChip(
+                            label = { Text(mode.labelZh) },
+                            isToggleOn = controller.selfUpdateMirrorMode == mode,
+                            onClick = { controller.selectSelfUpdateMirrorMode(mode) },
+                        )
+                    }
+                }
+            }
+        },
+        buttons = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { controller.dismissSelfUpdateDialog() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PicoTheme.colorScheme.fillSecondary,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
+                ) {
+                    Text("稍后再说")
+                }
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { controller.downloadAndInstallSelfUpdate() },
+                ) {
+                    Text("立即更新本体")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialStoreController) {
+    AlertDialog(
+        onDismissRequest = { controller.dismissConflictInstallDialog() },
+        title = { Text("签名冲突 · 需先卸载旧版") },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "本机已安装的「${pending.appName}」来自其他渠道，签名与 PICO 官方商店包不一致，Android 系统禁止直接覆盖更新。",
+                    style = PicoTheme.typography.bodyMediumMultiline,
+                    color = PicoTheme.colorScheme.labelPrimary,
+                )
+                Text(
+                    text = "官方新版 APK 已下载并校验完毕，无需重新下载。点击「先卸载旧版」并在系统弹窗确认卸载，返回本应用后将自动继续安装（卸载旧版会清除该应用本地数据）。",
+                    style = PicoTheme.typography.bodySmall,
+                    color = PicoTheme.colorScheme.labelSecondary,
+                )
+                if (pending.detailMessage.isNotBlank()) {
+                    Text(
+                        text = "系统提示：${pending.detailMessage}",
+                        style = PicoTheme.typography.labelSmall,
+                        color = PicoTheme.colorScheme.labelTertiary,
+                    )
+                }
+            }
+        },
+        buttons = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { controller.requestUninstallForConflict() },
+                ) {
+                    Text("先卸载旧版（卸载后自动安装新版）")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.dismissConflictInstallDialog() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("取消")
+                    }
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.retryPendingConflictInstall() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("已卸载，立即安装")
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller: SpatialStoreController) {
+    AlertDialog(
+        onDismissRequest = { controller.dismissRegionRestrictedPrompt() },
+        title = { Text("全球区地区限制（${prompt.errorCode ?: 110004}）") },
+        content = {
+            Text(
+                text = prompt.message,
+                style = PicoTheme.typography.bodyMediumMultiline,
+                color = PicoTheme.colorScheme.labelPrimary,
+            )
+        },
+        buttons = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { controller.openWebClaimForRestrictedPrompt() },
+                ) {
+                    Text("打开官方网页商店免费领取")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.openMirrorWebForRestrictedPrompt() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("前往 pico.kanglives.top")
+                    }
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.dismissRegionRestrictedPrompt() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("关闭")
+                    }
                 }
             }
         },
