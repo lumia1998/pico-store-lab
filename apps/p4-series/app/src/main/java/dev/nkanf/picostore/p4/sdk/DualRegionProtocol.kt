@@ -280,9 +280,69 @@ object DualRegionProtocol {
             method = "GET",
             headers = mapOf(
                 "Accept" to "application/json",
-                "User-Agent" to "PicoStoreVR/0.1.3",
+                "User-Agent" to "PicoStoreVR/0.1.9",
             ),
         )
+    }
+
+    fun webMirrorCatalogPageRequest(config: StoreConfig, page: Int, pageSize: Int): RequestSpec {
+        val query = linkedMapOf(
+            "region" to config.region.wireName,
+            "device" to config.deviceName,
+            "lang" to config.language,
+            "page" to page.coerceAtLeast(1).toString(),
+            "pageSize" to pageSize.coerceIn(1, 100).toString(),
+        ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/apps?$query",
+            method = "GET",
+            headers = mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to "PicoStoreVR/0.1.9",
+            ),
+            timeoutMs = 12_000,
+        )
+    }
+
+    fun parseWebMirrorCatalogPage(text: String, region: StoreRegion): SectionPage {
+        val root = JSONObject(text)
+        val rawItems = root.optJSONArray("items") ?: return SectionPage(emptyList(), false)
+        val seen = linkedSetOf<String>()
+        val results = mutableListOf<StoreAppSummary>()
+        for (i in 0 until rawItems.length()) {
+            val item = rawItems.optJSONObject(i) ?: continue
+            val itemId = item.opt("itemId")?.toString().orEmpty()
+            val packageName = item.optString("packageName")
+            val version = item.optLong("versionCode", 0L)
+            if (version <= 0L ||
+                (item.has("salesStatus") && item.optInt("salesStatus", 1) != 1) ||
+                (item.has("bookingStatusSwitch") && item.optInt("bookingStatusSwitch", 2) == 1)
+            ) continue
+            if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
+                !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
+                !seen.add(itemId)
+            ) continue
+            val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            results += StoreAppSummary(
+                itemId = itemId,
+                packageName = packageName,
+                name = item.optString("name", packageName).ifBlank { packageName },
+                versionCode = version,
+                appVersion = item.optString("appVersion"),
+                price = item.opt("price")?.toString().orEmpty(),
+                currency = item.optString("currency"),
+                iconUrl = imageUrl(item.optString("iconUrl")),
+                coverUrl = imageUrl(item.optString("coverUrl")),
+                summary = item.optString("summary"),
+                publisher = item.optString("publisher"),
+                genres = item.optString("genres"),
+                score = score,
+                region = region,
+            )
+        }
+        val currentPage = root.optInt("page", 1)
+        val pageTotal = root.optInt("pageTotal", 1)
+        return SectionPage(results, results.isNotEmpty() && currentPage < pageTotal)
     }
 
     fun parseWebMirrorCatalog(text: String, config: StoreConfig): List<PublicItem> {

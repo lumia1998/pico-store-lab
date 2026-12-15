@@ -110,7 +110,9 @@ class AppSelfUpdaterAndSearchTest {
             },
         )
         val check = updater.checkForUpdate("0.1.1", 2, UpdateMirrorMode.CHINA_MIRROR_FIRST)
-        assertTrue(calledUrls.first().contains("jsdelivr.net"))
+        assertTrue(calledUrls.first().contains("gh-proxy.com"))
+        assertTrue(calledUrls.first().contains("?_t="))
+        assertTrue(calledUrls.any { it.contains("jsdelivr.net") })
         assertTrue(check.hasUpdate)
         assertEquals("0.2.0", check.latest.versionName)
         assertEquals(validSha256, check.latest.sha256)
@@ -559,6 +561,36 @@ class AppSelfUpdaterAndSearchTest {
         """.trimIndent()
         val parsedMirror = DualRegionProtocol.parseWebMirrorSearchResults(mirrorJson, StoreRegion.GLOBAL)
         assertEquals(listOf("com.released.game"), parsedMirror.items.map { it.packageName })
+    }
+
+    @Test
+    fun globalBrowseCatalogFallsBackToMirrorPagesWhenDirectSectionBlocked() {
+        val mirrorPageJson = """
+            {
+              "page": 1,
+              "pageTotal": 3,
+              "items": [
+                {"itemId": "7288745304105664518", "packageName": "com.vrchat.android", "name": "VRChat", "versionCode": 976200, "price": "0", "currency": "USD"},
+                {"itemId": "7634520595786645557", "packageName": "com.unreleased.app", "name": "预约应用", "versionCode": 0, "price": "0"}
+              ]
+            }
+        """.trimIndent()
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/section/info") -> throw IOException("China IP blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/apps") -> {
+                        assertTrue(req.url.contains("page=1"))
+                        assertTrue(req.url.contains("pageSize=36"))
+                        StoreResponse(200, mirrorPageJson)
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val page = client.browseCatalog(StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO), page = 1, size = 36, useGlobalWebMirror = true)
+        assertEquals(listOf("com.vrchat.android"), page.items.map { it.packageName })
+        assertTrue(page.hasMore)
     }
 
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =

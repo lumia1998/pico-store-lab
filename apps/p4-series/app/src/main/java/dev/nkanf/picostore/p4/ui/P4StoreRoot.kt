@@ -218,7 +218,7 @@ private fun P4MainContentPane(controller: SpatialStoreController, dualColumnAcco
         }
 
         controller.downloadTask?.let { task ->
-            P4DownloadFooter(task = task)
+            P4DownloadFooter(task = task, onCancel = { controller.cancelActiveDownload() })
         }
     }
 }
@@ -953,6 +953,15 @@ private fun P4UpdatesView(controller: SpatialStoreController) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("本地应用与双区更新中心", color = P4Palette.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text("扫描头显已安装的第三方应用，并发比对国区与全球区最新版本", color = P4Palette.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val cacheMb = String.format(Locale.US, "%.1f MB", controller.cacheSizeBytes / (1024.0 * 1024.0))
+            OutlinedButton(
+                onClick = { controller.clearAppCaches() },
+                enabled = controller.downloadTask?.isActive != true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(44.dp),
+            ) {
+                Text("清理缓存 ($cacheMb)", maxLines = 1, fontSize = 12.5.sp)
             }
             Button(
                 onClick = { controller.scanLocalAndCheckUpdates() },

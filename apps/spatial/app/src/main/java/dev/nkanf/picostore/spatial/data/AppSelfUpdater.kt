@@ -203,17 +203,34 @@ class AppSelfUpdater(
         )
     }
 
+    fun cacheSizeBytes(): Long =
+        directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    fun clearCache(): Long {
+        var freed = 0L
+        directory.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+        return freed
+    }
+
     internal fun manifestEndpoints(mode: UpdateMirrorMode): List<MirrorEndpoint> {
+        val bust = System.currentTimeMillis() / 60_000L
         val rawManifest = "https://raw.githubusercontent.com/$repoSlug/main/$MANIFEST_PATH"
+        val rawNoCache = "$rawManifest?_t=$bust"
+        // Real-time GitHub raw proxies come first to avoid jsDelivr @main 12-24h stale CDN cache.
         val chinaFirst = listOf(
+            MirrorEndpoint("gh-proxy.com 实时", "https://gh-proxy.com/$rawNoCache"),
+            MirrorEndpoint("ghfast.top 实时", "https://ghfast.top/$rawNoCache"),
+            MirrorEndpoint("hk.gh-proxy.com 实时", "https://hk.gh-proxy.com/$rawNoCache"),
             MirrorEndpoint("jsDelivr Gcore", "https://gcore.jsdelivr.net/gh/$repoSlug@main/$MANIFEST_PATH"),
             MirrorEndpoint("jsDelivr Fastly", "https://fastly.jsdelivr.net/gh/$repoSlug@main/$MANIFEST_PATH"),
-            MirrorEndpoint("jsDelivr CDN", "https://cdn.jsdelivr.net/gh/$repoSlug@main/$MANIFEST_PATH"),
-            MirrorEndpoint("gh-proxy.com", "https://gh-proxy.com/$rawManifest"),
-            MirrorEndpoint("ghfast.top", "https://ghfast.top/$rawManifest"),
         )
         val direct = listOf(
-            MirrorEndpoint("GitHub Raw 直连", rawManifest),
+            MirrorEndpoint("GitHub Raw 直连", rawNoCache),
             MirrorEndpoint("GitHub Releases API", "https://api.github.com/repos/$repoSlug/releases/latest", isGitHubApi = true),
         )
         return when (mode) {
@@ -305,6 +322,7 @@ class AppSelfUpdater(
             conn.readTimeout = 12_000
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("Accept", accept)
+            conn.setRequestProperty("Cache-Control", "no-cache")
             conn.setRequestProperty("User-Agent", USER_AGENT)
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")

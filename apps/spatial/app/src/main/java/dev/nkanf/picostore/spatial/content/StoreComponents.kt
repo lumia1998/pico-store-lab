@@ -277,7 +277,7 @@ fun AppGridCard(
 }
 
 @Composable
-fun DownloadProgressFooter(task: DownloadTaskState) {
+fun DownloadProgressFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -292,32 +292,60 @@ fun DownloadProgressFooter(task: DownloadTaskState) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "${task.region.shortLabel} · ${task.appName}",
                     style = PicoTheme.typography.titleSmall,
                     color = PicoTheme.colorScheme.labelPrimary,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = task.phaseLabel,
                     style = PicoTheme.typography.bodySmall,
                     color = PicoTheme.colorScheme.labelSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            val sizeText = if (task.totalBytes != null && task.totalBytes > 0L) {
-                "${formatMegabytes(task.receivedBytes)} / ${formatMegabytes(task.totalBytes)}"
-            } else if (task.receivedBytes > 0L) {
-                formatMegabytes(task.receivedBytes)
-            } else {
-                ""
-            }
-            if (sizeText.isNotEmpty()) {
-                Text(
-                    text = sizeText,
-                    style = PicoTheme.typography.labelMedium,
-                    color = PicoTheme.colorScheme.labelPrimary,
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val speedText = formatTransferSpeed(task.speedBytesPerSec)
+                val sizeText = buildString {
+                    if (task.totalBytes != null && task.totalBytes > 0L) {
+                        append("${formatMegabytes(task.receivedBytes)} / ${formatMegabytes(task.totalBytes)}")
+                    } else if (task.receivedBytes > 0L) {
+                        append(formatMegabytes(task.receivedBytes))
+                    }
+                    if (speedText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(speedText)
+                    }
+                }
+                if (sizeText.isNotEmpty()) {
+                    Text(
+                        text = sizeText,
+                        style = PicoTheme.typography.labelMedium,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                    )
+                }
+                Button(
+                    onClick = onCancel,
+                    size = ButtonDefaults.Small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PicoTheme.colorScheme.fillTertiary,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
+                ) {
+                    Text("取消")
+                }
             }
         }
         val fraction = task.fraction
@@ -371,3 +399,9 @@ fun StatusNotificationBar(banner: StatusBanner, onDismiss: () -> Unit) {
 
 fun formatMegabytes(bytes: Long): String =
     String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+
+fun formatTransferSpeed(bytesPerSec: Long): String = when {
+    bytesPerSec >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB/s", bytesPerSec.toDouble() / (1024.0 * 1024.0))
+    bytesPerSec >= 1024L -> String.format(Locale.US, "%.0f KB/s", bytesPerSec.toDouble() / 1024.0)
+    else -> ""
+}

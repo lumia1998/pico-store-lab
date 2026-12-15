@@ -1,5 +1,15 @@
 # 更新日志
 
+## [vr-v0.1.9] - 2026-12-15
+
+### 全面体验与稳定性优化
+- **自更新源防缓存滞后**：大陆优先模式改为优先请求实时 Raw 代理节点（`gh-proxy` / `ghfast` / `hk.gh-proxy` + 时间戳防缓存参数与 `Cache-Control: no-cache`），jsDelivr 作为兜底，彻底消除 `@main` 长缓存导致的更新延迟 12~24 小时问题。
+- **安装完成后自动清理 APK 缓存 & 一键清理缓存**：应用安装成功（`STATUS_SUCCESS`）自动删除已装完的 APK 文件（签名冲突待续装的保留至装完再删），避免多款大作吃掉头显数 GB 存储；图片磁盘缓存增加 80MB 上限自动淘汰最旧文件；更新页新增 **「清理缓存（XX.X MB）」** 按钮。
+- **下载进度条新增实时网速与一键取消**：支持随时中断大包下载并自动清理 `.part` 临时文件，同步实时展示 `MB/s` / `KB/s` 传输速率。
+- **超大游戏支持 HTTP Range 断点续传**：下载引擎记录强 `ETag` 并在传输中断重试时自动发送 `Range` + `If-Range`，命中 `206 Partial Content` 直接从断点续传，并仍执行全量 `ZipFile` + `AndroidManifest.xml` + MD5 完整性校验。
+- **全球区发现页首页镜像分页兜底**：开启全球镜像时，若大陆 IP 直连 `section/info` 被屏蔽或返回为空，自动通过 `pico.kanglives.top/api/apps` 分页拉取完整海外应用列表（同步过滤预约条目）。
+- **WebView CF Cookie 保护**：打开官方网页购买页或官方 SSO 登录页时自动保留 `pico.kanglives.top` 的 `psl_session` Cookie，不再误清已同步的 CF 会话。
+
 ## [vr-v0.1.8] - 2026-12-15
 
 ### 优化与修复

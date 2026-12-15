@@ -160,16 +160,66 @@ class ApkDownloadEngineTest {
         assertEquals(first, cached)
     }
 
+    @Test
+    fun truncatedTransferWithStrongEtagResumesViaHttp206Range() = inTempDir { dir ->
+        val split = validApkBytes.size / 2
+        val firstHalf = validApkBytes.copyOfRange(0, split)
+        val secondHalf = validApkBytes.copyOfRange(split, validApkBytes.size)
+        var attempts = 0
+        var seenRange: String? = null
+        var seenIfRange: String? = null
+        val engine = ApkDownloadEngine(
+            directory = dir,
+            openConnection = {
+                attempts++
+                if (attempts == 1) {
+                    fakeConnection(
+                        body = firstHalf,
+                        contentLength = validApkBytes.size.toLong(),
+                        status = 200,
+                        responseHeaders = mapOf("ETag" to "\"etag-v1\""),
+                    )
+                } else {
+                    fakeConnection(
+                        body = secondHalf,
+                        contentLength = secondHalf.size.toLong(),
+                        status = 206,
+                        responseHeaders = mapOf(
+                            "ETag" to "\"etag-v1\"",
+                            "Content-Range" to "bytes $split-${validApkBytes.size - 1}/${validApkBytes.size}",
+                        ),
+                        onHeader = { k, v ->
+                            if (k.equals("Range", ignoreCase = true)) seenRange = v
+                            if (k.equals("If-Range", ignoreCase = true)) seenIfRange = v
+                        },
+                    )
+                }
+            },
+            pauseMs = {},
+        )
+
+        val downloaded = engine.download(baseInfo) { _, _ -> }
+        assertEquals(2, attempts)
+        assertEquals("bytes=$split-", seenRange)
+        assertEquals("\"etag-v1\"", seenIfRange)
+        assertArrayEquals(validApkBytes, downloaded.readBytes())
+        assertFalse(File(dir, "${downloaded.name}.part").exists())
+    }
+
     private fun fakeConnection(
         body: ByteArray,
         contentLength: Long = body.size.toLong(),
         status: Int = 200,
+        responseHeaders: Map<String, String> = emptyMap(),
         onHeader: (String, String) -> Unit = { _, _ -> },
     ): HttpURLConnection = object : HttpURLConnection(URL(baseInfo.url)) {
         override fun setRequestProperty(key: String?, value: String?) {
             if (key != null && value != null) onHeader(key, value)
             super.setRequestProperty(key, value)
         }
+
+        override fun getHeaderField(name: String?): String? =
+            responseHeaders.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
         override fun connect() {}
         override fun disconnect() {}

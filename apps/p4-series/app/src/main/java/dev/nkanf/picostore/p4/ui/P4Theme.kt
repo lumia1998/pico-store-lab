@@ -378,7 +378,7 @@ fun P4AppCard(
 }
 
 @Composable
-fun P4DownloadFooter(task: DownloadTaskState) {
+fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCardRaised,
@@ -396,24 +396,58 @@ fun P4DownloadFooter(task: DownloadTaskState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = "${task.region.shortLabel} · ${task.appName}",
                         color = P4Palette.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(text = task.phaseLabel, color = P4Palette.TextSecondary, fontSize = 13.sp)
+                    Text(
+                        text = task.phaseLabel,
+                        color = P4Palette.TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                val sizeText = if (task.totalBytes != null && task.totalBytes > 0L) {
-                    "${formatMb(task.receivedBytes)} / ${formatMb(task.totalBytes)}"
-                } else if (task.receivedBytes > 0L) {
-                    formatMb(task.receivedBytes)
-                } else {
-                    ""
-                }
-                if (sizeText.isNotEmpty()) {
-                    Text(text = sizeText, color = P4Palette.TextPrimary, fontSize = 13.sp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val speedText = formatTransferSpeed(task.speedBytesPerSec)
+                    val sizeText = buildString {
+                        if (task.totalBytes != null && task.totalBytes > 0L) {
+                            append("${formatMb(task.receivedBytes)} / ${formatMb(task.totalBytes)}")
+                        } else if (task.receivedBytes > 0L) {
+                            append(formatMb(task.receivedBytes))
+                        }
+                        if (speedText.isNotEmpty()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(speedText)
+                        }
+                    }
+                    if (sizeText.isNotEmpty()) {
+                        Text(text = sizeText, color = P4Palette.TextPrimary, fontSize = 12.5.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(30.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = P4Palette.BgCard,
+                            contentColor = P4Palette.TextPrimary,
+                        ),
+                    ) {
+                        Text("取消", fontSize = 11.5.sp)
+                    }
                 }
             }
             val fraction = task.fraction
@@ -485,3 +519,9 @@ fun P4StatusBanner(banner: StatusBanner, onDismiss: () -> Unit) {
 }
 
 fun formatMb(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+
+fun formatTransferSpeed(bytesPerSec: Long): String = when {
+    bytesPerSec >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB/s", bytesPerSec.toDouble() / (1024.0 * 1024.0))
+    bytesPerSec >= 1024L -> String.format(Locale.US, "%.0f KB/s", bytesPerSec.toDouble() / 1024.0)
+    else -> ""
+}

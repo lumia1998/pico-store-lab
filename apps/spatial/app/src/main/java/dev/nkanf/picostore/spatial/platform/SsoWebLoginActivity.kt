@@ -68,7 +68,16 @@ class SsoWebLoginActivity : ComponentActivity() {
 
         val cookieManager = CookieManager.getInstance()
         if (!cfSyncMode) {
+            val savedCf = DualRegionProtocol.parseCookieHeaderString(
+                cookieManager.getCookie(DualRegionProtocol.WEB_MIRROR_HOST),
+            )[DualRegionProtocol.CF_SESSION_COOKIE]
             cookieManager.removeAllCookies(null)
+            if (!savedCf.isNullOrBlank()) {
+                cookieManager.setCookie(
+                    DualRegionProtocol.WEB_MIRROR_HOST,
+                    "${DualRegionProtocol.CF_SESSION_COOKIE}=$savedCf; Path=/; Secure",
+                )
+            }
             cookieManager.flush()
         }
 

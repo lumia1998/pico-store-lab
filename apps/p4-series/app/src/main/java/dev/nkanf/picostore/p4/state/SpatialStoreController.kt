@@ -39,6 +39,7 @@ import dev.nkanf.picostore.p4.sdk.StoreRegion
 import dev.nkanf.picostore.p4.sdk.StoreTarget
 import org.json.JSONArray
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 enum class NavDestination {
     DISCOVER,
@@ -60,10 +61,34 @@ data class DownloadTaskState(
     val phaseLabel: String,
     val receivedBytes: Long = 0L,
     val totalBytes: Long? = null,
+    val speedBytesPerSec: Long = 0L,
     val isActive: Boolean = true,
 ) {
     val fraction: Float?
         get() = totalBytes?.takeIf { it > 0L }?.let { (receivedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+}
+
+private class TransferSpeedMeter {
+    private var lastSampleAtMs = System.currentTimeMillis()
+    private var lastSampleBytes = 0L
+    private var smoothedBytesPerSec = 0L
+
+    fun sample(receivedBytes: Long): Long {
+        val now = System.currentTimeMillis()
+        val elapsedMs = now - lastSampleAtMs
+        if (receivedBytes < lastSampleBytes) {
+            lastSampleBytes = receivedBytes
+            lastSampleAtMs = now
+            return smoothedBytesPerSec
+        }
+        if (elapsedMs >= 450L) {
+            val instant = ((receivedBytes - lastSampleBytes) * 1000L) / elapsedMs
+            smoothedBytesPerSec = if (smoothedBytesPerSec <= 0L) instant else (smoothedBytesPerSec * 4L + instant * 6L) / 10L
+            lastSampleBytes = receivedBytes
+            lastSampleAtMs = now
+        }
+        return smoothedBytesPerSec
+    }
 }
 
 data class StatusBanner(
@@ -117,6 +142,8 @@ class SpatialStoreController(context: Context) {
     private var lastDownloadedForInstall: Triple<String, String, File>? = null
     @Volatile
     private var pendingCfRetryItem: PublicItem? = null
+    @Volatile
+    private var activeDownloadFuture: Future<*>? = null
 
     private val installer = SpatialInstaller(
         context = appContext,
@@ -127,6 +154,7 @@ class SpatialStoreController(context: Context) {
                     pendingConflictInstall = null
                 }
                 reconcileInstalledState(changedPackage = pkg)
+                refreshCacheSize()
                 showBanner("安装成功：$pkg（已同步最新本地版本状态）", isError = false)
             }
         },
@@ -258,6 +286,8 @@ class SpatialStoreController(context: Context) {
         private set
     var regionRestrictedPrompt by mutableStateOf<RegionRestrictedPrompt?>(null)
         private set
+    var cacheSizeBytes by mutableStateOf(0L)
+        private set
     var statusBanner by mutableStateOf<StatusBanner?>(null)
         private set
 
@@ -269,8 +299,44 @@ class SpatialStoreController(context: Context) {
         restoreSessions()
         restoreFavorites()
         refreshInstalledSnapshot()
+        refreshCacheSize()
         loadActiveRegionCatalog(forceRefresh = false)
         checkAppSelfUpdate(silent = true)
+    }
+
+    fun refreshCacheSize() {
+        updateWorker.execute {
+            val total = installer.cacheSizeBytes() + selfUpdater.cacheSizeBytes() + imageLoader.diskCacheSizeBytes()
+            postMain { cacheSizeBytes = total }
+        }
+    }
+
+    fun clearAppCaches() {
+        if (downloadTask?.isActive == true) {
+            showBanner("当前正在下载中，请等下载完成或取消后再清理缓存", isError = false)
+            return
+        }
+        updateWorker.execute {
+            val freed = installer.clearCache() + selfUpdater.clearCache() + imageLoader.clearDiskCache()
+            val remaining = installer.cacheSizeBytes() + selfUpdater.cacheSizeBytes() + imageLoader.diskCacheSizeBytes()
+            postMain {
+                cacheSizeBytes = remaining
+                val freedMb = String.format(java.util.Locale.US, "%.1f MB", freed / (1024.0 * 1024.0))
+                showBanner(
+                    if (freed > 0L) "已清理缓存，释放 $freedMb 空间" else "当前暂无可清理的缓存文件",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun cancelActiveDownload() {
+        val future = activeDownloadFuture
+        activeDownloadFuture = null
+        future?.cancel(true)
+        downloadTask = null
+        refreshCacheSize()
+        showBanner("已取消当前下载任务", isError = false)
     }
 
     private fun postMain(block: () -> Unit) {
@@ -296,8 +362,11 @@ class SpatialStoreController(context: Context) {
         if (destination != NavDestination.DISCOVER) {
             selectedDetail = null
         }
-        if (destination == NavDestination.UPDATES && !hasScannedUpdates && !checkingUpdates) {
-            scanLocalAndCheckUpdates()
+        if (destination == NavDestination.UPDATES) {
+            refreshCacheSize()
+            if (!hasScannedUpdates && !checkingUpdates) {
+                scanLocalAndCheckUpdates()
+            }
         }
     }
 
@@ -413,14 +482,17 @@ class SpatialStoreController(context: Context) {
             receivedBytes = 0L,
             totalBytes = release.sizeBytes.takeIf { it > 0L },
         )
-        downloadWorker.execute {
+        activeDownloadFuture = downloadWorker.submit {
+            val speedMeter = TransferSpeedMeter()
             try {
                 val apkFile = selfUpdater.downloadUpdateApk(release, mode) { mirrorLabel, received, total ->
+                    val speed = speedMeter.sample(received)
                     postMain {
                         downloadTask = downloadTask?.copy(
                             phaseLabel = "正在通过 $mirrorLabel 下载并校验 SHA-256...",
                             receivedBytes = received,
                             totalBytes = total ?: release.sizeBytes.takeIf { it > 0L },
+                            speedBytesPerSec = speed,
                         )
                     }
                 }
@@ -430,14 +502,20 @@ class SpatialStoreController(context: Context) {
                         phaseLabel = "校验通过，正在调起系统安装器升级客户端...",
                         receivedBytes = finalSize,
                         totalBytes = finalSize,
+                        speedBytesPerSec = 0L,
                     )
                 }
                 installer.installApk(apkFile, appContext.packageName)
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
-                    showBanner("客户端更新失败：${error.message ?: "请稍后重试"}", isError = true)
+                    refreshCacheSize()
+                    if (error.message != "已取消下载更新") {
+                        showBanner("客户端更新失败：${error.message ?: "请稍后重试"}", isError = true)
+                    }
                 }
+            } finally {
+                activeDownloadFuture = null
             }
         }
     }
@@ -519,9 +597,16 @@ class SpatialStoreController(context: Context) {
         catalogPage = 1
         searchNextId = null
         val auth = accountFor(region)?.auth
+        val useMirror = useGlobalSearchMirror
         catalogWorker.execute {
             val result = runCatching {
-                client.browseCatalog(StoreConfig.forRegion(region, device), page = 1, size = 36, auth = auth)
+                client.browseCatalog(
+                    StoreConfig.forRegion(region, device),
+                    page = 1,
+                    size = 36,
+                    auth = auth,
+                    useGlobalWebMirror = useMirror,
+                )
             }
             postMain {
                 if (activeRegion != region || activeDevice != device) return@postMain
@@ -560,7 +645,7 @@ class SpatialStoreController(context: Context) {
             val result = runCatching {
                 val cfg = StoreConfig.forRegion(region, device)
                 if (query.isBlank()) {
-                    val page = client.browseCatalog(cfg, page = nextPage, size = 36, auth = auth)
+                    val page = client.browseCatalog(cfg, page = nextPage, size = 36, auth = auth, useGlobalWebMirror = useMirror)
                     Triple(page.items, page.hasMore, null as Int?)
                 } else {
                     val page = client.search(
@@ -1017,7 +1102,8 @@ class SpatialStoreController(context: Context) {
             region = app.region,
             phaseLabel = "正在获取「${app.name}」权益与下载地址...",
         )
-        downloadWorker.execute {
+        activeDownloadFuture = downloadWorker.submit {
+            val speedMeter = TransferSpeedMeter()
             try {
                 val loaded = runCatching {
                     client.item(app.target, config, account.auth, useGlobalWebMirror = useMirror)
@@ -1054,7 +1140,7 @@ class SpatialStoreController(context: Context) {
                         openWebStorePurchase(detail)
                         showBanner("已打开${detail.region.shortLabel}网页商店，完成付款并返回后将自动刷新购买状态", isError = false)
                     }
-                    return@execute
+                    return@submit
                 }
                 val info = client.entitledDownloadInfo(
                     target = detail.target,
@@ -1074,11 +1160,13 @@ class SpatialStoreController(context: Context) {
                     )
                 }
                 val apkFile = installer.downloadVerifiedApk(info) { received, total ->
+                    val speed = speedMeter.sample(received)
                     postMain {
                         downloadTask = downloadTask?.copy(
                             phaseLabel = "正在下载并校验安装包完整性...",
                             receivedBytes = received,
                             totalBytes = total ?: info.size,
+                            speedBytesPerSec = speed,
                         )
                     }
                 }
@@ -1090,12 +1178,15 @@ class SpatialStoreController(context: Context) {
                         phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
                         receivedBytes = finalSize,
                         totalBytes = finalSize,
+                        speedBytesPerSec = 0L,
                     )
                 }
                 installer.installApk(apkFile, detail.packageName)
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
+                    refreshCacheSize()
+                    if (error.message == "下载已取消") return@postMain
                     if (error is RegionOfferRestrictedException) {
                         regionRestrictedPrompt = RegionRestrictedPrompt(
                             item = error.item,
@@ -1106,6 +1197,8 @@ class SpatialStoreController(context: Context) {
                     }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
                 }
+            } finally {
+                activeDownloadFuture = null
             }
         }
     }
@@ -1139,7 +1232,8 @@ class SpatialStoreController(context: Context) {
             region = detail.region,
             phaseLabel = "正在校验应用权益与下载地址...",
         )
-        downloadWorker.execute {
+        activeDownloadFuture = downloadWorker.submit {
+            val speedMeter = TransferSpeedMeter()
             try {
                 val info = client.entitledDownloadInfo(
                     target = detail.target,
@@ -1159,11 +1253,13 @@ class SpatialStoreController(context: Context) {
                     )
                 }
                 val apkFile = installer.downloadVerifiedApk(info) { received, total ->
+                    val speed = speedMeter.sample(received)
                     postMain {
                         downloadTask = downloadTask?.copy(
                             phaseLabel = "正在下载并校验安装包完整性...",
                             receivedBytes = received,
                             totalBytes = total ?: info.size,
+                            speedBytesPerSec = speed,
                         )
                     }
                 }
@@ -1175,12 +1271,15 @@ class SpatialStoreController(context: Context) {
                         phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
                         receivedBytes = finalSize,
                         totalBytes = finalSize,
+                        speedBytesPerSec = 0L,
                     )
                 }
                 installer.installApk(apkFile, detail.packageName)
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
+                    refreshCacheSize()
+                    if (error.message == "下载已取消") return@postMain
                     if (error is RegionOfferRestrictedException) {
                         regionRestrictedPrompt = RegionRestrictedPrompt(
                             item = error.item,
@@ -1191,6 +1290,8 @@ class SpatialStoreController(context: Context) {
                     }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
                 }
+            } finally {
+                activeDownloadFuture = null
             }
         }
     }

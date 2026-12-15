@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.8",
-  "versionName": "0.1.8",
-  "versionCode": 9,
-  "publishedAt": "2026-12-15T09:46:00+08:00",
-  "notes": "1. 自动过滤仅支持「预约 / 未发售」（无安装包，如 version_code=0、sales_status=3、booking_status_switch=1）的应用条目，商店列表与搜索结果仅展示真正可下载安装的应用；2. 包含 v0.1.7 的全球区下载三段式自动容错（官方直连 -> pico.kanglives.top CF 海外节点自动取官方 CDN 直链 -> 弹窗直达网页）及全球区邮箱+密码原生直登能力。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.8",
+  "tag": "vr-v0.1.9",
+  "versionName": "0.1.9",
+  "versionCode": 10,
+  "publishedAt": "2026-12-15T10:15:00+08:00",
+  "notes": "1. 下载支持 HTTP 206 断点续传（ETag + If-Range），下载条新增实时网速（MB/s）与一键取消；2. 安装成功后自动删除已安装 APK，图片磁盘缓存自动限制 80 MB 上限，并在更新页新增一键清理缓存按钮；3. 本体自更新清单优先实时代理节点并带分钟级防缓存参数，消除 jsDelivr 12-24h 延迟；4. 全球区「商店发现」目录支持中国 IP 不可达时自动降级镜像分页接口；5. 修复切换内嵌 WebView 登录或网页领取时误清 CF 会话 Cookie（psl_session）的问题。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.9",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.8.apk",
-      "size": 35125889,
-      "sha256": "ebfcc45621ac4b52329005f4f45401a04e72e7c2a4549dbac34c764b2dd2dd9e",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.8/pico-store-psp-os6-v0.1.8.apk"
+      "fileName": "pico-store-psp-os6-v0.1.9.apk",
+      "size": 35158653,
+      "sha256": "bde47e56f093e8e49e9282e82caa86d6d9eab2bdcdf22b24d75f1d95c0974525",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.9/pico-store-psp-os6-v0.1.9.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.8.apk",
-      "size": 23445263,
-      "sha256": "ec5b7c4ed832b68e00ddd212dc71a591dddbca302766c33bdd5d92c8b5cf4363",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.8/pico-store-p4-series-os5-v0.1.8.apk"
+      "fileName": "pico-store-p4-series-os5-v0.1.9.apk",
+      "size": 23478031,
+      "sha256": "d4591be09e45f683d0c9d7e0e501e1a61ad3f19edc7df37bc373e8fd325e36eb7",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.9/pico-store-p4-series-os5-v0.1.9.apk"
     }
   }
 }

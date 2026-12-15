@@ -12,6 +12,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class StoreImageLoader(context: Context) {
     private val cacheDir = File(context.applicationContext.cacheDir, "spatial-store-images").apply { mkdirs() }
@@ -21,6 +22,7 @@ class StoreImageLoader(context: Context) {
     }
     private val inFlight = ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>>()
     private val executor = Executors.newFixedThreadPool(6)
+    private val diskWrites = AtomicInteger(0)
 
     private fun cacheKey(url: String, maxDimPx: Int): String = "$maxDimPx|$url"
 
@@ -86,6 +88,9 @@ class StoreImageLoader(context: Context) {
                         if (!tmp.renameTo(file)) {
                             file.writeBytes(bytes)
                             tmp.delete()
+                        }
+                        if (diskWrites.incrementAndGet() % 20 == 0) {
+                            trimDiskCacheIfNeeded()
                         }
                     }
                     return bitmap
@@ -162,6 +167,34 @@ class StoreImageLoader(context: Context) {
             .digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
+    fun diskCacheSizeBytes(): Long =
+        cacheDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    fun clearDiskCache(): Long {
+        memoryCache.evictAll()
+        var freed = 0L
+        cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+        return freed
+    }
+
+    private fun trimDiskCacheIfNeeded() {
+        val files = cacheDir.listFiles()?.filter { it.isFile } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= MAX_DISK_CACHE_BYTES) return
+        for (old in files.sortedBy { it.lastModified() }) {
+            if (total <= TARGET_DISK_CACHE_BYTES) break
+            val len = old.length()
+            if (runCatching { old.delete() }.getOrDefault(false)) {
+                total -= len
+            }
+        }
+    }
+
     fun close() {
         executor.shutdownNow()
     }
@@ -169,5 +202,7 @@ class StoreImageLoader(context: Context) {
     companion object {
         const val DEFAULT_THUMB_PX = 320
         const val DETAIL_BANNER_PX = 960
+        private const val MAX_DISK_CACHE_BYTES = 80L * 1024L * 1024L
+        private const val TARGET_DISK_CACHE_BYTES = 64L * 1024L * 1024L
     }
 }

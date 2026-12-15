@@ -141,15 +141,34 @@ class DualRegionClient(
         page: Int = 1,
         size: Int = 36,
         auth: PicoAuth? = null,
+        useGlobalWebMirror: Boolean = true,
     ): SectionPage {
         val merged = linkedMapOf<String, StoreAppSummary>()
         var hasMore = false
+        var directError: Throwable? = null
         for (sectionId in config.sectionIds) {
-            val result = sectionPage(sectionId, config, page = page, size = size, auth = auth)
-            result.items.forEach { merged.putIfAbsent(it.itemId, it) }
-            if (result.hasMore) hasMore = true
+            val res = runCatching { sectionPage(sectionId, config, page = page, size = size, auth = auth) }
+            res.onSuccess { result ->
+                result.items.forEach { merged.putIfAbsent(it.itemId, it) }
+                if (result.hasMore) hasMore = true
+            }.onFailure { err ->
+                if (directError == null) directError = err
+            }
         }
-        return SectionPage(merged.values.toList(), hasMore)
+        if (merged.isNotEmpty()) {
+            return SectionPage(merged.values.toList(), hasMore)
+        }
+        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror) {
+            val mirrored = runCatching {
+                val resp = transport.execute(DualRegionProtocol.webMirrorCatalogPageRequest(config, page, size), 1)
+                DualRegionProtocol.parseWebMirrorCatalogPage(resp.body, config.region)
+            }.getOrNull()
+            if (mirrored != null && mirrored.items.isNotEmpty()) {
+                return mirrored
+            }
+        }
+        if (directError != null) throw directError
+        return SectionPage(emptyList(), false)
     }
 
     fun webMirrorCatalogByPackage(config: StoreConfig, timeoutMs: Int = 10_000): Map<String, PublicItem> {

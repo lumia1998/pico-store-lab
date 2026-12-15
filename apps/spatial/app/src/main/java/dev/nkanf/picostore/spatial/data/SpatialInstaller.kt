@@ -100,40 +100,65 @@ internal class ApkDownloadEngine(
         }
 
         val partialFile = File(directory, "${finalFile.name}.part")
+        runCatching { if (partialFile.exists()) partialFile.delete() }
         var lastError: Exception? = null
+        var resumeEtag: String? = null
+        var knownTotalBytes = -1L
         repeat(MAX_ATTEMPTS) { attempt ->
+            var preservePartialForResume = false
             try {
                 onDiagnostic("download_attempt", mapOf("attempt" to (attempt + 1).toString()))
                 if (Thread.currentThread().isInterrupted) {
                     throw ApkDownloadException("apk_cancelled", "下载已取消")
                 }
 
-                val digest = MessageDigest.getInstance("MD5")
+                val existingPartial = partialFile.takeIf { it.isFile && it.length() > 0L }?.length() ?: 0L
+                val canAttemptResume = existingPartial > 0L && !resumeEtag.isNullOrBlank()
                 var received = 0L
-                var expectedContentLength = -1L
+                var expectedTotalBytes = -1L
+                var resuming = false
 
                 val conn = openConnection(info.url)
                 try {
                     conn.connectTimeout = 60_000
                     conn.readTimeout = 60_000
                     conn.setRequestProperty("Accept-Encoding", "identity")
+                    if (canAttemptResume) {
+                        conn.setRequestProperty("Range", "bytes=$existingPartial-")
+                        conn.setRequestProperty("If-Range", resumeEtag)
+                    }
                     val statusCode = conn.responseCode
                     onDiagnostic("cdn_response", mapOf("httpStatus" to statusCode.toString()))
-                    if (statusCode != HttpURLConnection.HTTP_OK) {
+                    val responseEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { STRONG_ETAG_REGEX.matches(it) }
+                    if (statusCode == HttpURLConnection.HTTP_PARTIAL && canAttemptResume) {
+                        if (responseEtag != null && responseEtag != resumeEtag) {
+                            throw ApkDownloadException("apk_transfer", "安装包远端文件已变更，重新完整下载")
+                        }
+                        resuming = true
+                        received = existingPartial
+                        val rangeLen = conn.contentLengthLong
+                        expectedTotalBytes = parseTotalFromContentRange(conn.getHeaderField("Content-Range"))
+                            ?: if (rangeLen > 0L) existingPartial + rangeLen else knownTotalBytes
+                    } else if (statusCode == HttpURLConnection.HTTP_OK) {
+                        resuming = false
+                        received = 0L
+                        resumeEtag = responseEtag
+                        expectedTotalBytes = conn.contentLengthLong
+                        if (expectedTotalBytes > 0L) knownTotalBytes = expectedTotalBytes
+                    } else {
                         throw ApkDownloadException("apk_network", "下载服务器返回 HTTP $statusCode，请稍后重试")
                     }
 
-                    expectedContentLength = conn.contentLengthLong
-                    val requiredSpace = expectedContentLength.takeIf { it > 0L } ?: info.size
+                    val requiredSpace = (expectedTotalBytes.takeIf { it > 0L } ?: info.size) - (if (resuming) existingPartial else 0L)
                     if (requiredSpace > 0L && availableBytes(directory) < requiredSpace) {
                         throw ApkDownloadException("apk_space", "设备可用存储空间不足，请清理空间后重试")
                     }
 
-                    val totalForProgress = expectedContentLength.takeIf { it > 0L } ?: info.size
-                    onProgress(0L, totalForProgress)
+                    val totalForProgress = expectedTotalBytes.takeIf { it > 0L } ?: info.size
+                    onProgress(received, totalForProgress)
 
                     val destination = try {
-                        FileOutputStream(partialFile)
+                        FileOutputStream(partialFile, resuming)
                     } catch (error: IOException) {
                         throw ApkDownloadException("apk_storage", "无法写入本地安装包缓存，请检查存储空间", error)
                     }
@@ -153,7 +178,6 @@ internal class ApkDownloadEngine(
                                 } catch (error: IOException) {
                                     throw ApkDownloadException("apk_storage", "写入安装包失败，请检查设备存储空间", error)
                                 }
-                                digest.update(buffer, 0, count)
                                 received += count
                                 val now = System.currentTimeMillis()
                                 if (now - lastEmit >= 120L || received == totalForProgress) {
@@ -172,16 +196,17 @@ internal class ApkDownloadEngine(
                     conn.disconnect()
                 }
 
-                if (expectedContentLength > 0L && received != expectedContentLength) {
+                if (expectedTotalBytes > 0L && received != expectedTotalBytes) {
+                    preservePartialForResume = !resumeEtag.isNullOrBlank() && attempt < MAX_ATTEMPTS - 1
                     throw ApkDownloadException(
                         "apk_transfer",
-                        "下载连接中断（已接收 $received / $expectedContentLength 字节），正在重试",
+                        "下载连接中断（已接收 $received / $expectedTotalBytes 字节），正在${if (preservePartialForResume) "断点续传" else "重试"}",
                     )
                 }
 
                 ApkArchiveValidator.requireReadableApk(partialFile)
 
-                val actualMd5 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val actualMd5 = computeMd5(partialFile)
                 val metadataMismatch = received != info.size || !actualMd5.equals(info.md5, ignoreCase = true)
                 onDiagnostic(
                     if (metadataMismatch) "metadata_difference" else "download_complete",
@@ -204,6 +229,10 @@ internal class ApkDownloadEngine(
                 return finalFile
             } catch (error: ApkDownloadException) {
                 lastError = error
+                if (error.code == "apk_invalid") {
+                    preservePartialForResume = false
+                    resumeEtag = null
+                }
                 if (error.code !in RETRYABLE_CODES || attempt == MAX_ATTEMPTS - 1) throw error
                 onDiagnostic("retrying_download", mapOf("reason" to error.code))
                 sleepOrCancel((attempt + 1) * 1_000L)
@@ -212,12 +241,15 @@ internal class ApkDownloadEngine(
                 throw ApkDownloadException("apk_cancelled", "下载已取消", error)
             } catch (error: Exception) {
                 lastError = error
+                preservePartialForResume = !resumeEtag.isNullOrBlank() && partialFile.isFile && partialFile.length() > 0L && attempt < MAX_ATTEMPTS - 1
                 if (attempt < MAX_ATTEMPTS - 1) {
                     onDiagnostic("retrying_download", mapOf("reason" to "apk_transfer"))
                     sleepOrCancel((attempt + 1) * 1_000L)
                 }
             } finally {
-                runCatching { if (partialFile.exists()) partialFile.delete() }
+                if (!preservePartialForResume) {
+                    runCatching { if (partialFile.exists()) partialFile.delete() }
+                }
             }
         }
         throw ApkDownloadException(
@@ -256,8 +288,14 @@ internal class ApkDownloadEngine(
             ?.forEach { runCatching { it.delete() } }
     }
 
-    private fun matchesMetadata(file: File, info: DownloadInfo): Boolean {
-        if (file.length() != info.size) return false
+    private fun parseTotalFromContentRange(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val slash = header.lastIndexOf('/')
+        if (slash <= 0 || slash >= header.lastIndex) return null
+        return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun computeMd5(file: File): String {
         val digest = MessageDigest.getInstance("MD5")
         file.inputStream().use { input ->
             val buf = ByteArray(65_536)
@@ -267,13 +305,18 @@ internal class ApkDownloadEngine(
                 digest.update(buf, 0, n)
             }
         }
-        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return actual.equals(info.md5, ignoreCase = true)
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun matchesMetadata(file: File, info: DownloadInfo): Boolean {
+        if (file.length() != info.size) return false
+        return computeMd5(file).equals(info.md5, ignoreCase = true)
     }
 
     private companion object {
         private const val MAX_ATTEMPTS = 3
         private val RETRYABLE_CODES = setOf("apk_network", "apk_transfer", "apk_invalid")
+        private val STRONG_ETAG_REGEX = Regex("^\"[\\x21\\x23-\\x7e\\x80-\\xff]+\"$")
         private val downloadLock = Any()
     }
 }
@@ -306,7 +349,8 @@ class SpatialInstaller(
             val detailSuffix = if (statusMessage.isNotBlank()) "（$statusMessage）" else ""
             when (status) {
                 PackageInstaller.STATUS_SUCCESS -> {
-                    onStatus("安装完成", false)
+                    if (pkgName.isNotBlank()) cleanupInstalledPackageApks(pkgName)
+                    onStatus("安装完成（已自动清理安装包缓存）", false)
                     onInstalled(pkgName)
                 }
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -373,6 +417,27 @@ class SpatialInstaller(
         info: DownloadInfo,
         onProgress: (receivedBytes: Long, totalBytes: Long?) -> Unit,
     ): File = engine.download(info, onProgress)
+
+    fun cacheSizeBytes(): Long =
+        downloadDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    fun clearCache(): Long {
+        var freed = 0L
+        downloadDir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) freed += len
+            }
+        }
+        return freed
+    }
+
+    private fun cleanupInstalledPackageApks(packageName: String) {
+        val prefix = "$packageName-"
+        downloadDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".apk") }
+            ?.forEach { runCatching { it.delete() } }
+    }
 
     fun installApk(apk: File, packageName: String) {
         val installer = context.packageManager.packageInstaller

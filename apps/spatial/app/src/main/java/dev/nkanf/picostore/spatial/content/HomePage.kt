@@ -215,7 +215,7 @@ fun SpatialStoreShell(controller: SpatialStoreController) {
             }
 
             controller.downloadTask?.let { task ->
-                DownloadProgressFooter(task = task)
+                DownloadProgressFooter(task = task, onCancel = { controller.cancelActiveDownload() })
             }
         }
     }

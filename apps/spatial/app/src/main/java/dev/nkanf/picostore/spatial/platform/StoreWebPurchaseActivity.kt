@@ -22,6 +22,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import dev.nkanf.picostore.spatial.sdk.DualRegionProtocol
 import dev.nkanf.picostore.spatial.sdk.StoreRegion
 import dev.nkanf.picostore.spatial.sdk.StoreTarget
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,8 +61,19 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         val account = controller?.accountFor(region)
 
         val cookieManager = CookieManager.getInstance()
+        val preservedCfSession = DualRegionProtocol.parseCookieHeaderString(
+            cookieManager.getCookie(DualRegionProtocol.WEB_MIRROR_HOST),
+        )[DualRegionProtocol.CF_SESSION_COOKIE]
+            ?.takeIf { it.isNotBlank() }
+            ?: controller?.accountFor(StoreRegion.GLOBAL)?.auth?.cfSessionToken?.takeIf { it.isNotBlank() }
         cookieManager.removeAllCookies(null)
         cookieManager.setAcceptCookie(true)
+        if (!preservedCfSession.isNullOrBlank()) {
+            cookieManager.setCookie(
+                DualRegionProtocol.WEB_MIRROR_HOST,
+                "${DualRegionProtocol.CF_SESSION_COOKIE}=$preservedCfSession; Path=/; Secure",
+            )
+        }
         if (account != null && account.auth.cookies.isNotEmpty()) {
             val domains = if (region == StoreRegion.CN) {
                 listOf("https://store.picoxr.com", "https://sso.picoxr.com", "https://picoxr.com")

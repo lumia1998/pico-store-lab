@@ -76,12 +76,26 @@ fun UpdatesView(controller: SpatialStoreController) {
                 }
             },
             trailingActions = {
-                Button(
-                    onClick = { controller.scanLocalAndCheckUpdates() },
-                    enabled = !controller.checkingUpdates,
-                    size = ButtonDefaults.Regular,
-                ) {
-                    Text(if (controller.checkingUpdates) "正在扫描检测..." else "扫描本机并检查更新")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val cacheMb = String.format(java.util.Locale.US, "%.1f MB", controller.cacheSizeBytes / (1024.0 * 1024.0))
+                    Button(
+                        onClick = { controller.clearAppCaches() },
+                        enabled = controller.downloadTask?.isActive != true,
+                        size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("清理缓存 ($cacheMb)")
+                    }
+                    Button(
+                        onClick = { controller.scanLocalAndCheckUpdates() },
+                        enabled = !controller.checkingUpdates,
+                        size = ButtonDefaults.Regular,
+                    ) {
+                        Text(if (controller.checkingUpdates) "正在扫描检测..." else "扫描本机并检查更新")
+                    }
                 }
             },
         )
