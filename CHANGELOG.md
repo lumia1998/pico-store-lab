@@ -1,5 +1,19 @@
 # 更新日志
 
+## [vr-v0.1.10] - 2026-12-15
+
+### 安全加固
+- **自更新签名证书与包名强校验**：
+  - 拒绝缺失或格式无效 `sha256` 的更新清单，并严格校验更新包 `downloadUrl` 归属本仓库 GitHub Releases；
+  - 调用系统安装器前通过 `PackageManager.getPackageArchiveInfo(..., GET_SIGNING_CERTIFICATES)` 强校验 **APK 实际包名 == 自身包名** 且 **APK 签名证书 SHA-256 指纹 == 当前客户端签名证书**，并配合 `SessionParams.setAppPackageName()` 约束，即使第三方代理节点被劫持也无法投毒或替换成其他包名应用，且完全保留大陆无梯子自更新能力。
+- **游戏安装包名核对 & CF CDN 域名白名单**：
+  - 所有应用安装前强校验 APK 实际包名与目标应用一致，并在系统 `PackageInstaller` 会话中绑定目标包名；
+  - `pico.kanglives.top` CF 节点返回的 `directUrl` 增加官方 PICO / 字节系 / 主流合规 CDN 域名白名单与公网 HTTPS 校验，防止恶意跳转。
+- **内嵌 WebView 安全加固**：
+  - 所有注入的会话 Cookie（`sessionid`、`sessionid_ss`、`sid_tt`、`sid_guard`、`uid_tt`、`uid_tt_ss`、`psl_session`）均强制添加 `HttpOnly`，并收紧注入范围至精确子域（移除宽泛的 `https://picoxr.com` 顶级域注入）；
+  - 禁止非 `https://` 明文降级与危险 scheme（拦截 `intent://`、`file://`、`javascript:` 等），购买页仅白名单放行支付宝/微信支付 scheme（`alipays`、`alipay`、`weixin`、`wxpay`），同时关闭 `allowFileAccess` / `allowContentAccess`；
+  - 严格校验内嵌页初始 `startUrl` 域名，并在顶部标题栏实时显示当前页面真实域名（跳至第三方 OAuth 或外部支付网关时自动切换提示，防止域名欺骗且不影响正常第三方登录与付款）。
+
 ## [vr-v0.1.9] - 2026-12-15
 
 ### 全面体验与稳定性优化

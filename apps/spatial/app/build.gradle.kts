@@ -21,8 +21,8 @@ android {
         applicationId = "dev.nkanf.picostore.spatial"
         minSdk = 35
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.1.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

@@ -5,8 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.util.Log
@@ -57,6 +61,45 @@ internal object ApkArchiveValidator {
             throw error
         } catch (error: Exception) {
             throw ApkDownloadException("apk_invalid", "下载的安装包结构不完整或已损坏，请重试", error)
+        }
+    }
+}
+
+internal object ApkPackageVerifier {
+    fun sha256Fingerprints(certBytesList: List<ByteArray>): Set<String> =
+        certBytesList.filter { it.isNotEmpty() }.map { cert ->
+            MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }.toSet()
+
+    fun extractSignerDigests(signingInfo: SigningInfo?): Set<String> {
+        if (signingInfo == null) return emptySet()
+        val signers = signingInfo.apkContentsSigners
+            ?.takeIf { it.isNotEmpty() }
+            ?: signingInfo.signingCertificateHistory
+            ?: return emptySet()
+        return sha256Fingerprints(signers.map { it.toByteArray() })
+    }
+
+    fun verifyIdentity(
+        actualPackageName: String?,
+        expectedPackageName: String,
+        requireMatchingSelfSignature: Boolean = false,
+        apkSignerDigests: Set<String> = emptySet(),
+        selfSignerDigests: Set<String> = emptySet(),
+    ) {
+        if (actualPackageName.isNullOrBlank()) {
+            throw IllegalStateException("无法解析安装包清单或包名，已拦截安装")
+        }
+        if (actualPackageName != expectedPackageName) {
+            throw IllegalStateException("安装包实际包名（$actualPackageName）与目标应用（$expectedPackageName）不一致，已拦截安装")
+        }
+        if (requireMatchingSelfSignature) {
+            if (selfSignerDigests.isEmpty() || apkSignerDigests.isEmpty()) {
+                throw IllegalStateException("无法验证更新包签名证书，已拦截安装")
+            }
+            if (apkSignerDigests != selfSignerDigests) {
+                throw IllegalStateException("更新包签名证书与当前客户端不一致，疑似被第三方节点篡改，已拦截安装")
+            }
         }
     }
 }
@@ -439,10 +482,55 @@ class SpatialInstaller(
             ?.forEach { runCatching { it.delete() } }
     }
 
-    fun installApk(apk: File, packageName: String) {
+    fun verifyApkBeforeInstall(
+        apk: File,
+        expectedPackageName: String,
+        requireMatchingSelfSignature: Boolean = false,
+    ) {
+        val pm = context.packageManager
+        val archiveFlags = if (requireMatchingSelfSignature) PackageManager.GET_SIGNING_CERTIFICATES else 0
+        val archiveInfo: PackageInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.PackageInfoFlags.of(archiveFlags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apk.absolutePath, archiveFlags)
+        }
+        val apkDigests = if (requireMatchingSelfSignature) {
+            ApkPackageVerifier.extractSignerDigests(archiveInfo?.signingInfo)
+        } else {
+            emptySet()
+        }
+        val selfDigests = if (requireMatchingSelfSignature) {
+            val selfInfo: PackageInfo? = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        context.packageName,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+            }.getOrNull()
+            ApkPackageVerifier.extractSignerDigests(selfInfo?.signingInfo)
+        } else {
+            emptySet()
+        }
+        ApkPackageVerifier.verifyIdentity(
+            actualPackageName = archiveInfo?.packageName,
+            expectedPackageName = expectedPackageName,
+            requireMatchingSelfSignature = requireMatchingSelfSignature,
+            apkSignerDigests = apkDigests,
+            selfSignerDigests = selfDigests,
+        )
+    }
+
+    fun installApk(apk: File, packageName: String, requireMatchingSelfSignature: Boolean = false) {
+        verifyApkBeforeInstall(apk, packageName, requireMatchingSelfSignature)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setSize(apk.length())
+            setAppPackageName(packageName)
         }
         val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)

@@ -9,6 +9,80 @@ object DualRegionProtocol {
     val SESSION_COOKIE_NAMES = setOf("sessionid", "sessionid_ss", "sid_tt")
     val PERSIST_COOKIE_NAMES = setOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss")
     val FOLLOW_SSO_HOSTS = setOf("sso.picoxr.com", "store.picoxr.com", "www.picoxr.com", "sso-global.picoxr.com", "store-global.picoxr.com")
+    val ALLOWED_PAYMENT_SCHEMES = setOf("alipays", "alipay", "weixin", "wxpay")
+    val ALLOWED_WEBVIEW_INITIAL_HOSTS = setOf(
+        "store.picoxr.com",
+        "store-global.picoxr.com",
+        "www.picoxr.com",
+        "sso.picoxr.com",
+        "sso-global.picoxr.com",
+        "pico.kanglives.top",
+    )
+    private val ALLOWED_CDN_HOST_SUFFIXES = listOf(
+        "picoxr.com",
+        "picovr.com",
+        "byteoversea.com",
+        "ibytedtos.com",
+        "ibyteimg.com",
+        "byteimg.com",
+        "bytedance.com",
+        "bytecdn.cn",
+        "pstatp.com",
+        "snssdk.com",
+        "tiktokcdn.com",
+        "tiktokcdn-us.com",
+        "tiktokcdn-eu.com",
+        "volccdn.com",
+        "volces.com",
+        "akamaized.net",
+        "cloudfront.net",
+        "edgesuite.net",
+        "fastly.net",
+        "aliyuncs.com",
+        "myqcloud.com",
+        "qcloudcdn.com",
+    )
+
+    fun hostMatchesDomain(host: String, domain: String): Boolean {
+        val h = host.trim().lowercase().trimEnd('.')
+        val d = domain.trim().lowercase().trimEnd('.')
+        return h == d || h.endsWith(".$d")
+    }
+
+    fun isSafePublicHttpsUrl(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.userInfo.isNullOrEmpty()) return false
+        val host = uri.host?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isEmpty() || host == "localhost" || host.endsWith(".local")) return false
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.") || host.startsWith("0.") || host.contains(':')) {
+            return false
+        }
+        val m172 = Regex("^172\\.(\\d+)\\.").find(host)
+        if (m172 != null && (m172.groupValues[1].toIntOrNull() ?: -1) in 16..31) return false
+        return host.contains('.')
+    }
+
+    fun isAllowedCdnDownloadUrl(rawUrl: String): Boolean {
+        if (!isSafePublicHttpsUrl(rawUrl)) return false
+        val host = runCatching { URI(rawUrl.trim()).host?.lowercase().orEmpty() }.getOrDefault("")
+        return ALLOWED_CDN_HOST_SUFFIXES.any { suffix -> hostMatchesDomain(host, suffix) }
+    }
+
+    fun isAllowedWebViewInitialUrl(rawUrl: String, requireCfMirrorHost: Boolean = false): Boolean {
+        if (!isSafePublicHttpsUrl(rawUrl)) return false
+        val host = runCatching { URI(rawUrl.trim()).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (requireCfMirrorHost) return host == "pico.kanglives.top"
+        return host in ALLOWED_WEBVIEW_INITIAL_HOSTS
+    }
+
+    fun isOfficialPicoHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        return hostMatchesDomain(host, "picoxr.com") || hostMatchesDomain(host, "picovr.com")
+    }
+
+    fun isAllowedPaymentScheme(scheme: String?): Boolean =
+        !scheme.isNullOrBlank() && scheme.lowercase() in ALLOWED_PAYMENT_SCHEMES
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
@@ -226,8 +300,8 @@ object DualRegionProtocol {
         val size = root.optLong("size", -1L)
         val md5 = root.optString("md5")
         val directUrl = root.optString("directUrl")
-        if (versionCode <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !directUrl.startsWith("https://")) {
-            throw StoreApiException("CF 节点未返回完整的官方 PICO CDN 下载链接")
+        if (versionCode <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !isAllowedCdnDownloadUrl(directUrl)) {
+            throw StoreApiException("CF 节点未返回受信任的官方 PICO CDN 下载链接，已拦截")
         }
         return DownloadInfo(
             itemId = target.itemId,
@@ -709,7 +783,7 @@ object DualRegionProtocol {
         val size = pkg.optLong("size", -1L)
         val md5 = pkg.optString("md5")
         val url = pkg.optString("path")
-        if (version <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !url.startsWith("https://")) {
+        if (version <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !isSafePublicHttpsUrl(url)) {
             throw StoreApiException("PICO returned incomplete APK metadata")
         }
         return DownloadInfo(target.itemId, target.packageName, version, pkg.optString("version"), size, md5.lowercase(), url)

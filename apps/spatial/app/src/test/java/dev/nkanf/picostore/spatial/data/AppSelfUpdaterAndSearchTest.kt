@@ -593,6 +593,113 @@ class AppSelfUpdaterAndSearchTest {
         assertTrue(page.hasMore)
     }
 
+    @Test
+    fun selfUpdaterRejectsMissingSha256AndUntrustedRepoUrls() = inTempDir { dir ->
+        val updater = AppSelfUpdater(
+            directory = dir,
+            editionKey = "psp",
+            assetPrefix = "pico-store-psp-os6-",
+        )
+        val missingShaManifest = """
+            {"tag":"vr-v0.2.0","versionName":"0.2.0","versionCode":20,"assets":{"psp":{"fileName":"pico-store-psp-os6-v0.2.0.apk","url":"https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.2.0/pico-store-psp-os6-v0.2.0.apk","size":123}}}
+        """.trimIndent()
+        assertNull(updater.parseVrManifest(missingShaManifest, "proxy"))
+
+        val evilUrlManifest = """
+            {"tag":"vr-v0.2.0","versionName":"0.2.0","versionCode":20,"assets":{"psp":{"fileName":"evil.apk","url":"https://evil.example.com/evil.apk","sha256":"$validSha256","size":123}}}
+        """.trimIndent()
+        assertNull(updater.parseVrManifest(evilUrlManifest, "proxy"))
+
+        val missingShaRelease = SelfUpdateRelease(
+            tag = "vr-v0.2.0",
+            versionName = "0.2.0",
+            versionCode = 20,
+            notes = "",
+            publishedAt = "",
+            releaseUrl = "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.2.0",
+            fileName = "pico-store-psp-os6-v0.2.0.apk",
+            downloadUrl = "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.2.0/pico-store-psp-os6-v0.2.0.apk",
+            sha256 = null,
+            sizeBytes = 123L,
+            sourceLabel = "proxy",
+        )
+        val missingShaErr = runCatching { updater.downloadUpdateApk(missingShaRelease) { _, _, _ -> } }.exceptionOrNull()
+        assertTrue(missingShaErr is ApkDownloadException && missingShaErr.code == "apk_sha_missing")
+
+        val evilUrlRelease = missingShaRelease.copy(
+            downloadUrl = "https://github.com/attacker/other-repo/releases/download/v1/fake.apk",
+            sha256 = validSha256,
+        )
+        val evilUrlErr = runCatching { updater.downloadUpdateApk(evilUrlRelease) { _, _, _ -> } }.exceptionOrNull()
+        assertTrue(evilUrlErr is IllegalArgumentException)
+    }
+
+    @Test
+    fun apkPackageVerifierEnforcesPackageNameAndSelfUpdateSignatureMatch() {
+        val certA = ApkPackageVerifier.sha256Fingerprints(listOf("cert-a".toByteArray()))
+        val certB = ApkPackageVerifier.sha256Fingerprints(listOf("cert-b".toByteArray()))
+
+        ApkPackageVerifier.verifyIdentity("com.vrchat.android", "com.vrchat.android")
+        ApkPackageVerifier.verifyIdentity(
+            actualPackageName = "dev.nkanf.picostore.spatial",
+            expectedPackageName = "dev.nkanf.picostore.spatial",
+            requireMatchingSelfSignature = true,
+            apkSignerDigests = certA,
+            selfSignerDigests = certA,
+        )
+
+        assertTrue(runCatching {
+            ApkPackageVerifier.verifyIdentity("com.evil.trojan", "dev.nkanf.picostore.spatial")
+        }.isFailure)
+        assertTrue(runCatching {
+            ApkPackageVerifier.verifyIdentity(null, "com.vrchat.android")
+        }.isFailure)
+        assertTrue(runCatching {
+            ApkPackageVerifier.verifyIdentity(
+                actualPackageName = "dev.nkanf.picostore.spatial",
+                expectedPackageName = "dev.nkanf.picostore.spatial",
+                requireMatchingSelfSignature = true,
+                apkSignerDigests = certB,
+                selfSignerDigests = certA,
+            )
+        }.isFailure)
+        assertTrue(runCatching {
+            ApkPackageVerifier.verifyIdentity(
+                actualPackageName = "dev.nkanf.picostore.spatial",
+                expectedPackageName = "dev.nkanf.picostore.spatial",
+                requireMatchingSelfSignature = true,
+                apkSignerDigests = emptySet(),
+                selfSignerDigests = certA,
+            )
+        }.isFailure)
+    }
+
+    @Test
+    fun cfDownloadAllowlistAndWebViewSecurityHelpersRejectUntrustedTargets() {
+        val target = StoreTarget("7288745304105664518", "com.vrchat.android", "VRChat")
+        val okByteCdn = """{"available":true,"itemId":"7288745304105664518","packageName":"com.vrchat.android","versionCode":976200,"size":1024,"md5":"0123456789abcdef0123456789abcdef","directUrl":"https://sf16-va.tiktokcdn.com/vrchat.apk"}"""
+        assertEquals(
+            "https://sf16-va.tiktokcdn.com/vrchat.apk",
+            DualRegionProtocol.parseCfDownloadMetadata(okByteCdn, target).url,
+        )
+
+        val evilCdn = """{"available":true,"itemId":"7288745304105664518","packageName":"com.vrchat.android","versionCode":976200,"size":1024,"md5":"0123456789abcdef0123456789abcdef","directUrl":"https://evil.example.com/vrchat.apk"}"""
+        assertTrue(runCatching { DualRegionProtocol.parseCfDownloadMetadata(evilCdn, target) }.exceptionOrNull() is StoreApiException)
+
+        assertFalse(DualRegionProtocol.isAllowedCdnDownloadUrl("https://user@cdn.picovr.com/a.apk"))
+        assertFalse(DualRegionProtocol.isAllowedCdnDownloadUrl("https://127.0.0.1/a.apk"))
+        assertTrue(DualRegionProtocol.isAllowedWebViewInitialUrl("https://store-global.picoxr.com/global/detail/1/1444"))
+        assertTrue(DualRegionProtocol.isAllowedWebViewInitialUrl("https://pico.kanglives.top/account", requireCfMirrorHost = true))
+        assertFalse(DualRegionProtocol.isAllowedWebViewInitialUrl("https://store-global.picoxr.com/global/", requireCfMirrorHost = true))
+        assertFalse(DualRegionProtocol.isAllowedWebViewInitialUrl("https://evil.example.com/phish"))
+        assertFalse(DualRegionProtocol.isAllowedWebViewInitialUrl("http://store.picoxr.com/cn/"))
+        assertTrue(DualRegionProtocol.isAllowedPaymentScheme("alipays"))
+        assertTrue(DualRegionProtocol.isAllowedPaymentScheme("weixin"))
+        assertFalse(DualRegionProtocol.isAllowedPaymentScheme("intent"))
+        assertFalse(DualRegionProtocol.isAllowedPaymentScheme("file"))
+        assertFalse(DualRegionProtocol.isAllowedPaymentScheme("javascript"))
+    }
+
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =
         object : HttpURLConnection(URL(url)) {
             override fun connect() {}

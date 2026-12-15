@@ -3,6 +3,7 @@ package dev.nkanf.picostore.p4.platform
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -52,7 +53,7 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         val appName = intent.getStringExtra(EXTRA_APP_NAME).orEmpty()
         target = runCatching { StoreTarget(itemId, packageName, appName.ifBlank { packageName }) }.getOrNull()
 
-        if (!url.startsWith("https://")) {
+        if (!DualRegionProtocol.isAllowedWebViewInitialUrl(url)) {
             finish()
             return
         }
@@ -71,18 +72,18 @@ class StoreWebPurchaseActivity : ComponentActivity() {
         if (!preservedCfSession.isNullOrBlank()) {
             cookieManager.setCookie(
                 DualRegionProtocol.WEB_MIRROR_HOST,
-                "${DualRegionProtocol.CF_SESSION_COOKIE}=$preservedCfSession; Path=/; Secure",
+                "${DualRegionProtocol.CF_SESSION_COOKIE}=$preservedCfSession; Path=/; Secure; HttpOnly",
             )
         }
         if (account != null && account.auth.cookies.isNotEmpty()) {
             val domains = if (region == StoreRegion.CN) {
-                listOf("https://store.picoxr.com", "https://sso.picoxr.com", "https://picoxr.com")
+                listOf("https://store.picoxr.com", "https://sso.picoxr.com")
             } else {
-                listOf("https://store-global.picoxr.com", "https://sso-global.picoxr.com", "https://picoxr.com")
+                listOf("https://store-global.picoxr.com", "https://sso-global.picoxr.com")
             }
             domains.forEach { domain ->
                 account.auth.cookies.forEach { (k, v) ->
-                    cookieManager.setCookie(domain, "$k=$v; Path=/; Secure")
+                    cookieManager.setCookie(domain, "$k=$v; Path=/; Secure; HttpOnly")
                 }
             }
         }
@@ -185,20 +186,50 @@ class StoreWebPurchaseActivity : ComponentActivity() {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             cookieManager.setAcceptThirdPartyCookies(this, true)
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                private fun updateTitleForUrl(pageUrl: String?) {
+                    val host = runCatching { Uri.parse(pageUrl.orEmpty()).host.orEmpty() }.getOrDefault("")
+                    if (host.isBlank()) return
+                    title.text = when {
+                        DualRegionProtocol.isOfficialPicoHost(host) ->
+                            "${region.shortLabel}网页商店 · ${appName.ifBlank { "购买应用" }} ($host)"
+                        host.equals("pico.kanglives.top", ignoreCase = true) ->
+                            "pico.kanglives.top · ${appName.ifBlank { "镜像商店" }}"
+                        else -> "外部支付 / 第三方页 · $host"
+                    }
+                }
+
+                override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, pageUrl, favicon)
+                    updateTitleForUrl(pageUrl)
+                }
+
+                override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                    super.onPageFinished(view, pageUrl)
+                    updateTitleForUrl(pageUrl)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val reqUri = request?.url ?: return false
+                    val reqUri = request?.url ?: return true
                     val scheme = reqUri.scheme?.lowercase().orEmpty()
-                    if (scheme == "http" || scheme == "https") return false
-                    // Allow payment app deep links (e.g., Alipay / WeChat) if installed.
-                    return runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, reqUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        true
-                    }.getOrDefault(true)
+                    if (scheme == "https") return false
+                    if (DualRegionProtocol.isAllowedPaymentScheme(scheme)) {
+                        runCatching {
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, reqUri)
+                                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                    // Block cleartext http://, intent://, file://, javascript:, and unknown schemes.
+                    return true
                 }
             }
         }

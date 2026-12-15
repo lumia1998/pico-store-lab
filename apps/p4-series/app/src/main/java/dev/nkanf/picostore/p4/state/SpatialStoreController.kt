@@ -505,7 +505,7 @@ class SpatialStoreController(context: Context) {
                         speedBytesPerSec = 0L,
                     )
                 }
-                installer.installApk(apkFile, appContext.packageName)
+                installer.installApk(apkFile, appContext.packageName, requireMatchingSelfSignature = true)
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null

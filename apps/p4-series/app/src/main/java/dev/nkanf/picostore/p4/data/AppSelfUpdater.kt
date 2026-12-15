@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -100,7 +101,9 @@ class AppSelfUpdater(
         mirrorMode: UpdateMirrorMode = UpdateMirrorMode.CHINA_MIRROR_FIRST,
         onProgress: (mirrorLabel: String, receivedBytes: Long, totalBytes: Long?) -> Unit,
     ): File {
-        require(release.downloadUrl.startsWith("https://")) { "仅支持 HTTPS 更新链接" }
+        require(isAllowedReleaseDownloadUrl(release.downloadUrl)) { "更新包链接不属于官方发布仓库，已拒绝下载" }
+        val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { SHA256_REGEX.matches(it) }
+            ?: throw ApkDownloadException("apk_sha_missing", "更新清单缺少有效 SHA-256 校验值，已拒绝下载")
         if (!directory.isDirectory && !directory.mkdirs()) {
             throw IllegalStateException("无法创建更新缓存目录，请检查存储空间")
         }
@@ -174,12 +177,9 @@ class AppSelfUpdater(
 
                 ApkArchiveValidator.requireReadableApk(partialFile)
 
-                val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { SHA256_REGEX.matches(it) }
-                if (expectedSha != null) {
-                    val actualSha = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    if (actualSha != expectedSha) {
-                        throw IOException("镜像文件 SHA-256 校验不一致，自动切换下一节点")
-                    }
+                val actualSha = sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (actualSha != expectedSha) {
+                    throw IOException("镜像文件 SHA-256 校验不一致，自动切换下一节点")
                 }
 
                 moveAtomically(partialFile, finalFile)
@@ -190,7 +190,7 @@ class AppSelfUpdater(
                 return finalFile
             } catch (error: ApkDownloadException) {
                 runCatching { if (partialFile.exists()) partialFile.delete() }
-                if (error.code == "apk_space" || error.code == "apk_cancelled") throw error
+                if (error.code == "apk_space" || error.code == "apk_cancelled" || error.code == "apk_sha_missing") throw error
                 lastError = error
             } catch (error: Exception) {
                 runCatching { if (partialFile.exists()) partialFile.delete() }
@@ -253,6 +253,16 @@ class AppSelfUpdater(
         }
     }
 
+    internal fun isAllowedReleaseDownloadUrl(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.host.equals("github.com", ignoreCase = true)) return false
+        if (!uri.userInfo.isNullOrEmpty() || uri.port != -1) return false
+        val path = uri.rawPath.orEmpty()
+        if (path.contains("..")) return false
+        return path.startsWith("/$repoSlug/releases/download/", ignoreCase = false)
+    }
+
     internal fun parseVrManifest(text: String, sourceLabel: String): SelfUpdateRelease? {
         val root = JSONObject(text)
         val tag = root.optString("tag").trim()
@@ -261,7 +271,8 @@ class AppSelfUpdater(
         val assets = root.optJSONObject("assets") ?: return null
         val asset = assets.optJSONObject(editionKey) ?: return null
         val downloadUrl = asset.optString("url").trim()
-        if (tag.isEmpty() || versionName.isEmpty() || !downloadUrl.startsWith("https://")) return null
+        val sha = asset.optString("sha256").trim().lowercase().takeIf { SHA256_REGEX.matches(it) } ?: return null
+        if (tag.isEmpty() || versionName.isEmpty() || !isAllowedReleaseDownloadUrl(downloadUrl)) return null
         return SelfUpdateRelease(
             tag = tag,
             versionName = versionName,
@@ -272,7 +283,7 @@ class AppSelfUpdater(
                 .ifBlank { "https://github.com/$repoSlug/releases/tag/$tag" },
             fileName = asset.optString("fileName").trim().ifBlank { downloadUrl.substringAfterLast('/') },
             downloadUrl = downloadUrl,
-            sha256 = asset.optString("sha256").trim().lowercase().takeIf { SHA256_REGEX.matches(it) },
+            sha256 = sha,
             sizeBytes = asset.optLong("size", 0L),
             sourceLabel = sourceLabel,
         )
@@ -294,9 +305,9 @@ class AppSelfUpdater(
         }
         val asset = matched ?: return null
         val downloadUrl = asset.optString("browser_download_url").trim()
-        if (!downloadUrl.startsWith("https://")) return null
+        if (!isAllowedReleaseDownloadUrl(downloadUrl)) return null
         val rawDigest = asset.optString("digest").trim()
-        val sha = rawDigest.removePrefix("sha256:").lowercase().takeIf { SHA256_REGEX.matches(it) }
+        val sha = rawDigest.removePrefix("sha256:").lowercase().takeIf { SHA256_REGEX.matches(it) } ?: return null
         val versionName = normalizeVersion(tag)
         return SelfUpdateRelease(
             tag = tag,

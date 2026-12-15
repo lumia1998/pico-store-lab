@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.9",
-  "versionName": "0.1.9",
-  "versionCode": 10,
-  "publishedAt": "2026-12-15T10:15:00+08:00",
-  "notes": "1. 下载支持 HTTP 206 断点续传（ETag + If-Range），下载条新增实时网速（MB/s）与一键取消；2. 安装成功后自动删除已安装 APK，图片磁盘缓存自动限制 80 MB 上限，并在更新页新增一键清理缓存按钮；3. 本体自更新清单优先实时代理节点并带分钟级防缓存参数，消除 jsDelivr 12-24h 延迟；4. 全球区「商店发现」目录支持中国 IP 不可达时自动降级镜像分页接口；5. 修复切换内嵌 WebView 登录或网页领取时误清 CF 会话 Cookie（psl_session）的问题。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.9",
+  "tag": "vr-v0.1.10",
+  "versionName": "0.1.10",
+  "versionCode": 11,
+  "publishedAt": "2026-12-15T10:47:00+08:00",
+  "notes": "安全加固更新：1. 客户端自更新强制要求有效 SHA-256 与本仓库 Release 链接，安装前强校验 APK 包名与自身签名证书指纹一致，彻底防第三方加速代理投毒且保留大陆无梯子更新；2. 游戏安装前强制核对 APK 实际包名，并为 CF 海外节点返回的 directUrl 增加官方/字节/主流 CDN 域名白名单；3. 内嵌 WebView 注入会话 Cookie 全部加 HttpOnly 并收紧至精确子域，拦截非 https 及 intent:// 等危险 scheme（仅白名单放行支付宝/微信支付），标题栏实时展示当前访问域名。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.10",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.9.apk",
-      "size": 35158653,
-      "sha256": "bde47e56f093e8e49e9282e82caa86d6d9eab2bdcdf22b24d75f1d95c0974525",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.9/pico-store-psp-os6-v0.1.9.apk"
+      "fileName": "pico-store-psp-os6-v0.1.10.apk",
+      "size": 35175041,
+      "sha256": "f4ba913b0fa947458c35966c5bf899dde0049e943ba5d872ad6300dd47e13548",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.10/pico-store-psp-os6-v0.1.10.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.9.apk",
-      "size": 23478031,
-      "sha256": "d4591be09e45f683d0c9d7e0e501e1a61ad3f19edc7df37bc373e8fd325e36eb7",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.9/pico-store-p4-series-os5-v0.1.9.apk"
+      "fileName": "pico-store-p4-series-os5-v0.1.10.apk",
+      "size": 23494423,
+      "sha256": "76909377dc334382ab93a910093f091b35be0398e7a18e15bdba212605870f04",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.10/pico-store-p4-series-os5-v0.1.10.apk"
     }
   }
 }

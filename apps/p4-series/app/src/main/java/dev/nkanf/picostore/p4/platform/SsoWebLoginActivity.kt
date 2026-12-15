@@ -3,9 +3,11 @@ package dev.nkanf.picostore.p4.platform
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -62,7 +64,8 @@ class SsoWebLoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         region = StoreRegion.fromWireName(intent.getStringExtra(EXTRA_REGION))
         config = StoreConfig.forRegion(region)
-        cfSyncStartUrl = intent.getStringExtra(EXTRA_CF_SYNC_URL)?.takeIf { it.startsWith("https://") }
+        cfSyncStartUrl = intent.getStringExtra(EXTRA_CF_SYNC_URL)
+            ?.takeIf { DualRegionProtocol.isAllowedWebViewInitialUrl(it, requireCfMirrorHost = true) }
         cfSyncMode = cfSyncStartUrl != null
         cfSyncRetryItemId = intent.getStringExtra(EXTRA_CF_RETRY_ITEM_ID)
 
@@ -75,7 +78,7 @@ class SsoWebLoginActivity : ComponentActivity() {
             if (!savedCf.isNullOrBlank()) {
                 cookieManager.setCookie(
                     DualRegionProtocol.WEB_MIRROR_HOST,
-                    "${DualRegionProtocol.CF_SESSION_COOKIE}=$savedCf; Path=/; Secure",
+                    "${DualRegionProtocol.CF_SESSION_COOKIE}=$savedCf; Path=/; Secure; HttpOnly",
                 )
             }
             cookieManager.flush()
@@ -169,15 +172,39 @@ class SsoWebLoginActivity : ComponentActivity() {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(this, true)
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                private fun updateTitleForUrl(pageUrl: String?) {
+                    val host = runCatching { Uri.parse(pageUrl.orEmpty()).host.orEmpty() }.getOrDefault("")
+                    if (host.isBlank()) return
+                    title.text = when {
+                        DualRegionProtocol.isOfficialPicoHost(host) ->
+                            "${if (region == StoreRegion.CN) "中国区" else "全球区"} PICO 官方网页登录 · $host"
+                        host.equals("pico.kanglives.top", ignoreCase = true) ->
+                            "pico.kanglives.top · CF 海外节点登录与领取"
+                        else -> "第三方验证 / 登录页 · $host"
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                    return scheme != "https"
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    updateTitleForUrl(url)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    updateTitleForUrl(url)
                     status.text = if (cfSyncMode) {
                         "请在此登录全球邮箱，检测 CF 会话成功后将自动返回并重试下载"
                     } else {
