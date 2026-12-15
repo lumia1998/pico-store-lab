@@ -5,7 +5,7 @@ plugins {
 }
 
 val copyStoreCatalog = tasks.register<Copy>("copyStoreCatalog") {
-    from("../../../contracts/v1/catalog.json")
+    from(rootProject.file("contracts/v1/catalog.json"))
     into(layout.buildDirectory.dir("generated/catalog-assets"))
 }
 
@@ -21,8 +21,8 @@ android {
         applicationId = "dev.nkanf.picostore.spatial"
         minSdk = 35
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.1.10"
+        versionCode = 12
+        versionName = "0.1.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
@@ -39,7 +39,7 @@ android {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
     }
@@ -57,6 +57,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(platform(libs.spatial.bom))
     implementation(libs.spatial.core)
@@ -69,7 +70,6 @@ dependencies {
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.appcompat)
     testImplementation(libs.junit)
-    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation(libs.androidx.ui.tooling.preview)

@@ -53,13 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.nkanf.picostore.p4.data.InstalledAppInfo
-import dev.nkanf.picostore.p4.data.StoreImageLoader
-import dev.nkanf.picostore.p4.sdk.StoreAppSummary
-import dev.nkanf.picostore.p4.sdk.StoreRegion
-import dev.nkanf.picostore.p4.sdk.formatPriceDisplay
-import dev.nkanf.picostore.p4.state.DownloadTaskState
-import dev.nkanf.picostore.p4.state.StatusBanner
+import dev.nkanf.picostore.core.data.InstalledAppInfo
+import dev.nkanf.picostore.core.data.StoreImageLoader
+import dev.nkanf.picostore.core.sdk.StoreAppSummary
+import dev.nkanf.picostore.core.sdk.StoreRegion
+import dev.nkanf.picostore.core.sdk.formatPriceDisplay
+import dev.nkanf.picostore.core.state.DownloadTaskState
+import dev.nkanf.picostore.core.state.StatusBanner
 import java.util.Locale
 
 // Minimalist, zero-blur neutral charcoal monochrome palette optimized for PICO 4 / 4 Pro / 4 Ultra.
@@ -422,9 +422,10 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val speedText = formatTransferSpeed(task.speedBytesPerSec)
+                    val totalBytes = task.totalBytes
                     val sizeText = buildString {
-                        if (task.totalBytes != null && task.totalBytes > 0L) {
-                            append("${formatMb(task.receivedBytes)} / ${formatMb(task.totalBytes)}")
+                        if (totalBytes != null && totalBytes > 0L) {
+                            append("${formatMb(task.receivedBytes)} / ${formatMb(totalBytes)}")
                         } else if (task.receivedBytes > 0L) {
                             append(formatMb(task.receivedBytes))
                         }

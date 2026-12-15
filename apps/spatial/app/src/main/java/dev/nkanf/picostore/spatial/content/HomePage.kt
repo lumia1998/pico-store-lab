@@ -43,9 +43,9 @@ import com.pico.spatial.ui.design.textStyle
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import dev.nkanf.picostore.spatial.R
 import dev.nkanf.picostore.spatial.platform.SpatialApplication
-import dev.nkanf.picostore.spatial.sdk.StoreRegion
-import dev.nkanf.picostore.spatial.state.NavDestination
-import dev.nkanf.picostore.spatial.state.SpatialStoreController
+import dev.nkanf.picostore.core.sdk.StoreRegion
+import dev.nkanf.picostore.core.state.NavDestination
+import dev.nkanf.picostore.core.state.SpatialStoreController
 
 @Composable
 fun HomePage() {
@@ -179,47 +179,66 @@ fun SpatialStoreShell(controller: SpatialStoreController) {
             }
         }
 
-        // Main Right Content Pane
+        // Main Right Content Pane (isolated slots keep 120ms download progress updates from recomposing lists)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
         ) {
-            Box(
+            SpatialActivePageBody(
+                controller = controller,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) {
-                val detail = controller.selectedDetail
-                when {
-                    detail != null && controller.activeDestination == NavDestination.DISCOVER -> {
-                        AppDetailView(detail = detail, controller = controller)
-                    }
-                    controller.activeDestination == NavDestination.DISCOVER -> {
-                        DiscoverView(controller = controller)
-                    }
-                    controller.activeDestination == NavDestination.UPDATES -> {
-                        UpdatesView(controller = controller)
-                    }
-                    controller.activeDestination == NavDestination.FAVORITES -> {
-                        FavoritesView(controller = controller)
-                    }
-                    controller.activeDestination == NavDestination.ACCOUNTS -> {
-                        DualAccountsView(controller = controller)
-                    }
-                }
-            }
-
-            controller.statusBanner?.let { banner ->
-                StatusNotificationBar(banner = banner, onDismiss = { controller.dismissBanner() })
-            }
-
-            controller.downloadTask?.let { task ->
-                DownloadProgressFooter(task = task, onCancel = { controller.cancelActiveDownload() })
-            }
+            )
+            SpatialStatusBannerSlot(controller = controller)
+            SpatialDownloadFooterSlot(controller = controller)
         }
     }
 
+    SpatialOverlayDialogs(controller = controller)
+}
+
+@Composable
+private fun SpatialActivePageBody(controller: SpatialStoreController, modifier: Modifier = Modifier) {
+    Box(modifier = modifier) {
+        val detail = controller.selectedDetail
+        when {
+            detail != null && controller.activeDestination == NavDestination.DISCOVER -> {
+                AppDetailView(detail = detail, controller = controller)
+            }
+            controller.activeDestination == NavDestination.DISCOVER -> {
+                DiscoverView(controller = controller)
+            }
+            controller.activeDestination == NavDestination.UPDATES -> {
+                UpdatesView(controller = controller)
+            }
+            controller.activeDestination == NavDestination.FAVORITES -> {
+                FavoritesView(controller = controller)
+            }
+            controller.activeDestination == NavDestination.ACCOUNTS -> {
+                DualAccountsView(controller = controller)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpatialStatusBannerSlot(controller: SpatialStoreController) {
+    controller.statusBanner?.let { banner ->
+        StatusNotificationBar(banner = banner, onDismiss = { controller.dismissBanner() })
+    }
+}
+
+@Composable
+private fun SpatialDownloadFooterSlot(controller: SpatialStoreController) {
+    controller.downloadTask?.let { task ->
+        DownloadProgressFooter(task = task, onCancel = { controller.cancelActiveDownload() })
+    }
+}
+
+@Composable
+private fun SpatialOverlayDialogs(controller: SpatialStoreController) {
     controller.loginDialogRegion?.let { region ->
         QuickLoginDialog(region = region, controller = controller)
     }

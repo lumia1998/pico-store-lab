@@ -1,5 +1,17 @@
 # 更新日志
 
+## [vr-v0.1.11] - 2026-12-15
+
+### 体验与稳定性优化（阶段 A）
+- **后台下载前台服务保活（`DownloadKeepAliveService`）**：下载大体积 VR 应用或自更新包时自动启动低干扰前台服务（`foregroundServiceType="dataSync"`）并同步通知进度，避免头显息屏或切窗口导致系统回收进程中断下载；下载完成、取消或失败时自动停止清理。
+- **2× 安装余量存储预检**：下载前空间预检升级为「剩余待下载字节 + 1× APK 解包安装余量」（全新下载需 2× 包体空间，50% 断点续传需 1.5×），提前规避下完数 GB 后因解包空间不足安装失败。
+- **Compose 高频重组作用域隔离**：为 `SpatialStoreController` 添加 `@Stable` 注解，并将双端底部下载进度条与提示条抽离为独立子 Composable 槽位，120ms 实时网速与进度刷新不再触发主列表与详情页重组。
+
+### 工程架构重构与规范统一（阶段 B）
+- **单根多模块 Gradle 架构（`:core` + `:apps:p4-series` + `:apps:spatial`）**：将双端完全共享的 SDK 协议、加密账号存储、下载安装引擎、自更新、本地扫描、状态控制器、WebView 活动与前台服务抽取到独立 `:core` Android Library 模块，彻底消除双端代码复制与同步漂移风险，同时 100% 保持既有用户加密会话、收藏与偏好向后兼容。
+- **拆分超大 UI/状态文件**：将 `P4StoreRoot.kt`（2,100+ 行）拆分为 `P4StoreRoot.kt`、`P4DiscoverAndDetailViews.kt`、`P4UpdatesAndFavoritesViews.kt`、`P4AccountsViews.kt`、`P4Dialogs.kt`；将 PSP 版 `UpdatesAndAccountsViews.kt` 拆分为 `UpdatesAndFavoritesViews.kt`、`DualAccountsViews.kt`、`SpatialDialogs.kt`；从 `SpatialStoreController.kt` 抽离 `StoreUiModels.kt` 与 `CatalogSeedLoader.kt`。
+- **资源瘦身与配置规范统一**：去除 PSP 端重复的 456 KB 启动图 `ic_launcher_foreground.png` 并将 `ic_spatial_launcher.png` 转为 25 KB WebP（合计节省近 900 KB，同时保留 OS 6 3D/SDF 图标层完整兼容）；为 P4 Series 版补齐 `proguard-rules.pro`、`backup_rules.xml` 与 `data_extraction_rules.xml`，并收紧双端备份排除规则。
+
 ## [vr-v0.1.10] - 2026-12-15
 
 ### 安全加固

@@ -55,13 +55,13 @@ import com.pico.spatial.ui.design.containerCornerRadius
 import com.pico.spatial.ui.design.itemContentPadding
 import com.pico.spatial.ui.design.textStyle
 import dev.nkanf.picostore.spatial.R
-import dev.nkanf.picostore.spatial.data.StoreImageLoader
-import dev.nkanf.picostore.spatial.sdk.PicoDevice
-import dev.nkanf.picostore.spatial.sdk.PublicItem
-import dev.nkanf.picostore.spatial.sdk.StoreRegion
-import dev.nkanf.picostore.spatial.sdk.formatPriceDisplay
-import dev.nkanf.picostore.spatial.state.PriceFilter
-import dev.nkanf.picostore.spatial.state.SpatialStoreController
+import dev.nkanf.picostore.core.data.StoreImageLoader
+import dev.nkanf.picostore.core.sdk.PicoDevice
+import dev.nkanf.picostore.core.sdk.PublicItem
+import dev.nkanf.picostore.core.sdk.StoreRegion
+import dev.nkanf.picostore.core.sdk.formatPriceDisplay
+import dev.nkanf.picostore.core.state.PriceFilter
+import dev.nkanf.picostore.core.state.SpatialStoreController
 import java.util.Locale
 
 @Composable

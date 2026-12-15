@@ -44,13 +44,13 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.graphics.SpatialHoverStyle
 import dev.nkanf.picostore.spatial.R
-import dev.nkanf.picostore.spatial.data.InstalledAppInfo
-import dev.nkanf.picostore.spatial.data.StoreImageLoader
-import dev.nkanf.picostore.spatial.sdk.StoreAppSummary
-import dev.nkanf.picostore.spatial.sdk.StoreRegion
-import dev.nkanf.picostore.spatial.sdk.formatPriceDisplay
-import dev.nkanf.picostore.spatial.state.DownloadTaskState
-import dev.nkanf.picostore.spatial.state.StatusBanner
+import dev.nkanf.picostore.core.data.InstalledAppInfo
+import dev.nkanf.picostore.core.data.StoreImageLoader
+import dev.nkanf.picostore.core.sdk.StoreAppSummary
+import dev.nkanf.picostore.core.sdk.StoreRegion
+import dev.nkanf.picostore.core.sdk.formatPriceDisplay
+import dev.nkanf.picostore.core.state.DownloadTaskState
+import dev.nkanf.picostore.core.state.StatusBanner
 import java.util.Locale
 
 @Composable
@@ -318,9 +318,10 @@ fun DownloadProgressFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val speedText = formatTransferSpeed(task.speedBytesPerSec)
+                val totalBytes = task.totalBytes
                 val sizeText = buildString {
-                    if (task.totalBytes != null && task.totalBytes > 0L) {
-                        append("${formatMegabytes(task.receivedBytes)} / ${formatMegabytes(task.totalBytes)}")
+                    if (totalBytes != null && totalBytes > 0L) {
+                        append("${formatMegabytes(task.receivedBytes)} / ${formatMegabytes(totalBytes)}")
                     } else if (task.receivedBytes > 0L) {
                         append(formatMegabytes(task.receivedBytes))
                     }

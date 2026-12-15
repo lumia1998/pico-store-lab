@@ -2,20 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
-
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
-
     <application
         android:name=".platform.SpatialApplication"
         android:allowBackup="false"
@@ -68,13 +54,13 @@
         </activity>
 
         <activity
-            android:name=".platform.SsoWebLoginActivity"
+            android:name="dev.nkanf.picostore.core.platform.SsoWebLoginActivity"
             android:exported="false"
             android:label="@string/sso_login_title"
             android:theme="@style/Theme.PicoStoreSpatialTheme" />
 
         <activity
-            android:name=".platform.StoreWebPurchaseActivity"
+            android:name="dev.nkanf.picostore.core.platform.StoreWebPurchaseActivity"
             android:exported="false"
             android:label="@string/web_purchase_title"
             android:theme="@style/Theme.PicoStoreSpatialTheme" />
