@@ -511,6 +511,53 @@ class AppSelfUpdaterAndSearchTest {
         assertTrue(cfAuth.hasCfSession)
     }
 
+    @Test
+    fun parsersFilterOutPreOrderAndUnreleasedBookingApps() {
+        val searchJson = """
+            {
+              "code": 0,
+              "data": {
+                "search_list": [{
+                  "items": [
+                    {"item_id": 7634520595786645557, "package_name": "com.TouchGrass.IamCashier.cn", "name": "扫描还是诈骗（预约）", "version_code": 0, "sales_status": 3, "booking_status_switch": 1, "price": "0"},
+                    {"item_id": 2075, "package_name": "com.released.game", "name": "梦境世界", "version_code": 284, "sales_status": 1, "booking_status_switch": 2, "price": "0"}
+                  ],
+                  "has_more": false
+                }]
+              }
+            }
+        """.trimIndent()
+        val parsedSearch = DualRegionProtocol.parseSearchResults(searchJson, StoreRegion.CN)
+        assertEquals(listOf("com.released.game"), parsedSearch.items.map { it.packageName })
+
+        val sectionJson = """
+            {
+              "code": 0,
+              "data": {
+                "items": [
+                  {"item_id": 7634520595786645557, "package_name": "com.TouchGrass.IamCashier.cn", "name": "预约应用", "version_code": 0, "sales_status": 3, "booking_status_switch": 1, "price": "0"},
+                  {"item_id": 2075, "package_name": "com.released.game", "name": "已发售应用", "version_code": 284, "sales_status": 1, "booking_status_switch": 2, "price": "0"}
+                ],
+                "has_more": false
+              }
+            }
+        """.trimIndent()
+        val parsedSection = DualRegionProtocol.parseSectionPage(sectionJson, StoreRegion.CN)
+        assertEquals(listOf("com.released.game"), parsedSection.items.map { it.packageName })
+
+        val mirrorJson = """
+            {
+              "items": [
+                {"itemId": "7634520595786645557", "packageName": "com.TouchGrass.IamCashier.cn", "name": "预约应用", "versionCode": 0, "price": "0"},
+                {"itemId": "2075", "packageName": "com.released.game", "name": "已发售应用", "versionCode": 284, "price": "0"}
+              ],
+              "nextId": null
+            }
+        """.trimIndent()
+        val parsedMirror = DualRegionProtocol.parseWebMirrorSearchResults(mirrorJson, StoreRegion.GLOBAL)
+        assertEquals(listOf("com.released.game"), parsedMirror.items.map { it.packageName })
+    }
+
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =
         object : HttpURLConnection(URL(url)) {
             override fun connect() {}

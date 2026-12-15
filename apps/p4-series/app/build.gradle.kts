@@ -21,8 +21,8 @@ android {
         applicationId = "dev.nkanf.picostore.p4"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.1.7-p4"
+        versionCode = 9
+        versionName = "0.1.8-p4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

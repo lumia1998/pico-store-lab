@@ -16,8 +16,8 @@
 
 | 版本 | 适用头显 / 系统 | 界面特点 | 直链下载 |
 | --- | --- | --- | --- |
-| **PSP 版**（`apps/spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.7.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.7.apk) |
-| **P4 Series 版**（`apps/p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.7.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.7.apk) |
+| **PSP 版**（`apps/spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.8.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.8.apk) |
+| **P4 Series 版**（`apps/p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.8.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.8.apk) |
 
 ---
 
@@ -26,15 +26,15 @@
 1. **安装到头显**：在头显文件管理器直接点击 APK 安装，或通过 ADB 安装：
    ```sh
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.7.apk
+   adb install -r pico-store-psp-os6-v0.1.8.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.7.apk
+   adb install -r pico-store-p4-series-os5-v0.1.8.apk
    ```
 2. **双区同时登录**：打开 **双区账号** 页，分别登录中国区和全球区账号（AndroidKeyStore 独立加密保存，可同时在线）：
    - **全球区**：支持 **官方网页 SSO（推荐）**、**邮箱 + 密码直登** 与 **邮箱验证码（直连遇风控自动切 CF 海外节点）** 三种登录方式，并支持加密保存 `pico.kanglives.top` CF 会话。
    - **中国区**：手机号 + 短信验证码；若触发风控（错误码 7 / 16），点击 **官方网页 SSO 一键登录**，在内置官方页完成后会自动回填会话。
 3. **浏览与搜索**：
-   - 顶部一键切换 **中国区 / 全球区** 与目标头显型号，支持免费/付费筛选与跨区收藏。
+   - 顶部一键切换 **中国区 / 全球区** 与目标头显型号，支持免费/付费筛选与跨区收藏，并自动过滤仅支持预约/未发售（无安装包）的应用。
    - 全球区默认开启 **全球镜像**（顶部可随时开关），大陆直连不开代理也能搜出完整海外应用（如「疯狂过山车 VR」）、打开外区详情页并在更新中心识别外区被隐藏应用（如 Reality 系列），而 APK 安装包仍 **100% 直连 PICO 官方 CDN 下载**（不消耗镜像流量）。
 4. **下载安装与付费购买**：
    - **免费 / 已购应用**：详情页点 **获取并安装**（首次需授予“允许安装未知应用”权限），自动校验 APK 完整性后调起系统安装器；若本机旧版来自第三方渠道导致签名冲突，弹窗提供 **「先卸载旧版（卸载后自动续装已下载官方包）」**，无需重新下载。
