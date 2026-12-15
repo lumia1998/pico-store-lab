@@ -87,9 +87,9 @@ fun DiscoverView(controller: SpatialStoreController) {
                         )
                         Text(
                             text = if (controller.submittedSearch.isNotBlank()) {
-                                "搜索「${controller.submittedSearch}」 · ${visibleApps.size} 项结果"
+                                "搜索「${controller.submittedSearch}」  ${visibleApps.size} 项结果"
                             } else {
-                                "${controller.activeDevice.displayName} (${controller.activeDevice.code}) · ${visibleApps.size} 款应用"
+                                "${controller.activeDevice.displayName} (${controller.activeDevice.code})  ${visibleApps.size} 款应用"
                             },
                             style = PicoTheme.typography.bodySmall,
                             color = PicoTheme.colorScheme.labelSecondary,
@@ -411,7 +411,7 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = listOf(detail.publisher, detail.genres).filter { it.isNotBlank() }.joinToString(" · ")
+                        text = listOf(detail.publisher, detail.genres).filter { it.isNotBlank() }.joinToString("  ")
                             .ifBlank { detail.packageName },
                         style = PicoTheme.typography.bodyMedium,
                         color = PicoTheme.colorScheme.labelSecondary,
@@ -469,8 +469,9 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                     val primaryLabel = when {
                         downloadingThis -> "正在处理中..."
                         !isSignedIn -> "登录${detail.region.shortLabel}后获取"
+                        detail.requiresPurchase -> "前往购买"
+                        !detail.isFree && !detail.isOwned -> "核对购买状态"
                         hasUpdate -> "下载并更新"
-                        !detail.isOwned && !detail.isFree -> "前往网页商店购买"
                         installed != null -> "重新下载安装"
                         else -> "获取并安装"
                     }
@@ -589,7 +590,7 @@ fun AppDetailView(detail: PublicItem, controller: SpatialStoreController) {
                     MetaRow(
                         "账号状态",
                         if (regionAccount != null) {
-                            "${regionAccount.displayLabel} (${if (detail.isOwned) "已拥有" else "未领取/未购"})"
+                            "${regionAccount.displayLabel} (${detail.entitlementLabel})"
                         } else {
                             "未登录${detail.region.shortLabel}"
                         },

@@ -176,6 +176,13 @@ data class PublicItem(
 ) {
     val isFree: Boolean get() = isFreePrice(price)
     val isOwned: Boolean get() = entitlementStatus == 1
+    val requiresPurchase: Boolean get() = !isFree && entitlementStatus == 2 && offerExists != false
+    val entitlementLabel: String get() = when {
+        isOwned -> "已拥有"
+        requiresPurchase -> "未购买"
+        isFree && entitlementStatus == 2 -> "未领取"
+        else -> "待确认"
+    }
     val target: StoreTarget get() = StoreTarget(itemId, packageName, name)
 }
 
@@ -200,14 +207,25 @@ data class StoreAppSummary(
     val displayImageUrl: String? get() = iconUrl ?: coverUrl
 }
 
+fun StoreAppSummary.asPublicItem(config: StoreConfig) = PublicItem(
+    itemId, packageName, name, versionCode, price,
+    "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/$itemId", region,
+    iconUrl = iconUrl, coverUrl = coverUrl, summary = summary, publisher = publisher,
+    genres = genres, appVersion = appVersion, currency = currency, score = score,
+)
+
 data class SearchPage(
     val items: List<StoreAppSummary>,
     val nextId: Int?,
+    val fromMirror: Boolean = false,
+    // When both sources have another page, nextId belongs to the official API.
+    val mirrorNextId: Int? = null,
 )
 
 data class SectionPage(
     val items: List<StoreAppSummary>,
     val hasMore: Boolean,
+    val fromMirror: Boolean = false,
 )
 
 data class DownloadInfo(
@@ -242,6 +260,12 @@ open class StoreApiException(
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
 
+class UnavailableItemException : StoreApiException("该应用当前不可购买或下载")
+
+class UnlistedItemException : StoreApiException("该地区未收录此应用")
+
+class PurchaseRequiredException(val item: PublicItem) : StoreApiException("此应用需先购买")
+
 class RiskControlException(
     message: String,
     errorCode: Int? = null,
@@ -257,10 +281,11 @@ class RegionOfferRestrictedException(
 
 fun isFreePrice(price: String?): Boolean {
     val trimmed = price?.trim().orEmpty()
-    return trimmed.isEmpty() || Regex("^0+(?:\\.0+)?$").matches(trimmed)
+    return trimmed.toBigDecimalOrNull()?.signum() == 0
 }
 
 fun formatPriceDisplay(price: String?, currency: String?): String {
+    if (price.isNullOrBlank()) return "价格待确认"
     if (isFreePrice(price)) return "免费"
     val cur = currency?.trim().orEmpty()
     val symbol = when (cur.uppercase()) {

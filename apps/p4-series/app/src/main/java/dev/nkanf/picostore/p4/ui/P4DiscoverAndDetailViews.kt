@@ -109,15 +109,15 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                 Text(
                     text = controller.activeRegion.labelZh,
                     color = P4Palette.TextPrimary,
-                    fontSize = 19.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
                 Text(
                     text = if (controller.submittedSearch.isNotBlank()) {
-                        "搜索「${controller.submittedSearch}」 · ${visibleApps.size} 项结果"
+                        "搜索「${controller.submittedSearch}」  ${visibleApps.size} 项结果"
                     } else {
-                        "${controller.activeDevice.displayName} (${controller.activeDevice.code}) · ${visibleApps.size} 款应用"
+                        "${controller.activeDevice.displayName} (${controller.activeDevice.code})  ${visibleApps.size} 款应用"
                     },
                     color = P4Palette.TextSecondary,
                     fontSize = 12.sp,
@@ -139,7 +139,7 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 modifier = Modifier.height(38.dp),
             ) {
-                Text("搜索", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("搜索", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             IconButton(
                 onClick = {
@@ -187,7 +187,7 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                         Text(
                             text = filter.labelZh,
                             color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -300,7 +300,7 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("未找到符合条件的应用", color = P4Palette.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("未找到符合条件的应用", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text("可尝试更换关键词、切换国区/全球区，或切换为「全部」价格筛选。", color = P4Palette.TextSecondary)
                         if (controller.submittedSearch.isNotBlank()) {
                             Button(onClick = { controller.submitSearch("") }) { Text("返回全部应用") }
@@ -355,7 +355,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
             Text(
                 text = detail.name,
                 color = P4Palette.TextPrimary,
-                fontSize = 19.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -396,7 +396,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = P4Palette.BgCard,
-                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -413,12 +413,12 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                         cornerRadius = 20.dp,
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(detail.name, color = P4Palette.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(detail.name, color = P4Palette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            text = listOf(detail.publisher, detail.genres).filter { it.isNotBlank() }.joinToString(" · ")
+                            text = listOf(detail.publisher, detail.genres).filter { it.isNotBlank() }.joinToString("  ")
                                 .ifBlank { detail.packageName },
                             color = P4Palette.TextSecondary,
-                            fontSize = 13.5.sp,
+                            fontSize = 12.sp,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             P4Badge(formatPriceDisplay(detail.price, detail.currency), P4Palette.BgCardRaised, P4Palette.TextPrimary)
@@ -439,7 +439,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                                     "本机已安装：v${installed.versionName} (${installed.versionCode})（已是最新）"
                                 },
                                 color = if (hasUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -449,8 +449,9 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                         val primaryLabel = when {
                             downloadingThis -> "正在处理中..."
                             !isSignedIn -> "登录${detail.region.shortLabel}后获取"
+                            detail.requiresPurchase -> "前往购买"
+                            !detail.isFree && !detail.isOwned -> "核对购买状态"
                             hasUpdate -> "下载并更新"
-                            !detail.isOwned && !detail.isFree -> "前往网页商店购买"
                             installed != null -> "重新下载安装"
                             else -> "获取并安装"
                         }
@@ -505,7 +506,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = P4Palette.BgCard,
-                    border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                    border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                     modifier = Modifier.weight(2f),
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -513,7 +514,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                         Text(
                             text = detail.description.ifBlank { detail.summary.ifBlank { "暂无简介" } },
                             color = P4Palette.TextSecondary,
-                            fontSize = 13.5.sp,
+                            fontSize = 12.sp,
                             lineHeight = 20.sp,
                         )
                     }
@@ -521,7 +522,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = P4Palette.BgCard,
-                    border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                    border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                     modifier = Modifier.weight(1f),
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -533,7 +534,7 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
                         P4MetaRow(
                             "账号状态",
                             if (regionAccount != null) {
-                                "${regionAccount.displayLabel} (${if (detail.isOwned) "已拥有" else "未领取/未购"})"
+                                "${regionAccount.displayLabel} (${detail.entitlementLabel})"
                             } else {
                                 "未登录${detail.region.shortLabel}"
                             },
@@ -548,8 +549,8 @@ internal fun P4DetailView(detail: PublicItem, controller: SpatialStoreController
 @Composable
 private fun P4MetaRow(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = P4Palette.TextMuted, fontSize = 11.5.sp)
-        Text(value, color = P4Palette.TextPrimary, fontSize = 13.sp)
+        Text(label, color = P4Palette.TextMuted, fontSize = 12.sp)
+        Text(value, color = P4Palette.TextPrimary, fontSize = 12.sp)
     }
 }
 

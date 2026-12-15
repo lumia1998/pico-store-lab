@@ -101,11 +101,11 @@ internal fun P4DualAccountsView(controller: SpatialStoreController, wide: Boolea
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("双区账号并行管理", color = P4Palette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("双区账号并行管理", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
                     "中国区与全球区会话独立加密保存，可同时在线无需重登",
                     color = P4Palette.TextSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -184,14 +184,14 @@ internal fun P4CnAccountCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("中国区账号 (CN)", color = P4Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("appstore-cn.picoxr.com", color = P4Palette.TextSecondary, fontSize = 11.sp)
+                    Text("中国区账号 (CN)", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("appstore-cn.picoxr.com", color = P4Palette.TextSecondary, fontSize = 12.sp)
                 }
                 P4Badge(
                     if (account != null) "已登录在线" else "未登录",
@@ -213,7 +213,7 @@ internal fun P4CnAccountCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = P4Palette.BgCardRaised,
-                        border = BorderStroke(1.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
+                        border = BorderStroke(0.5.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -221,7 +221,7 @@ internal fun P4CnAccountCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(hint, color = P4Palette.StatusError, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                            Text(hint, color = P4Palette.StatusError, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             Button(
                                 onClick = { controller.launchWebSsoLogin(StoreRegion.CN) },
                                 shape = RoundedCornerShape(8.dp),
@@ -236,7 +236,7 @@ internal fun P4CnAccountCard(
 
                 val smsSection: @Composable (Modifier) -> Unit = { mod ->
                     Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("方式一：手机号短信直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("方式一：手机号短信直登", color = P4Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             P4CompactInput(
                                 value = countryCode,
@@ -277,18 +277,18 @@ internal fun P4CnAccountCard(
                             shape = RoundedCornerShape(9.dp),
                             modifier = Modifier.fillMaxWidth().height(38.dp),
                         ) {
-                            Text(if (controller.authBusy) "正在登录..." else "短信登录中国区", fontSize = 12.5.sp)
+                            Text(if (controller.authBusy) "正在登录..." else "短信登录中国区", fontSize = 12.sp)
                         }
                     }
                 }
 
                 val ssoSection: @Composable (Modifier) -> Unit = { mod ->
                     Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("方式二：官方 SSO 网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("方式二：官方 SSO 网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "支持短信/密码/滑块验证，登录完成后自动捕获会话并返回。",
                             color = P4Palette.TextSecondary,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             lineHeight = 16.sp,
                         )
                         OutlinedButton(
@@ -297,7 +297,7 @@ internal fun P4CnAccountCard(
                             shape = RoundedCornerShape(9.dp),
                             modifier = Modifier.fillMaxWidth().height(38.dp),
                         ) {
-                            Text("打开中国区官方网页登录", fontSize = 12.5.sp)
+                            Text("打开中国区官方网页登录", fontSize = 12.sp)
                         }
                     }
                 }
@@ -336,14 +336,14 @@ internal fun P4GlobalAccountCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("全球区账号 (Global)", color = P4Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("appstore-us.picoxr.com", color = P4Palette.TextSecondary, fontSize = 11.sp)
+                    Text("全球区账号 (Global)", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("appstore-us.picoxr.com", color = P4Palette.TextSecondary, fontSize = 12.sp)
                 }
                 P4Badge(
                     if (account != null) "已登录在线" else "未登录",
@@ -366,7 +366,7 @@ internal fun P4GlobalAccountCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = P4Palette.BgCardRaised,
-                        border = BorderStroke(1.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
+                        border = BorderStroke(0.5.dp, P4Palette.StatusError.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -374,7 +374,7 @@ internal fun P4GlobalAccountCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(hint, color = P4Palette.StatusError, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                            Text(hint, color = P4Palette.StatusError, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             Button(
                                 onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
                                 shape = RoundedCornerShape(8.dp),
@@ -421,11 +421,11 @@ internal fun P4GlobalAccountCard(
                 when (loginTab) {
                     0 -> {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("内置全球官方网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("内置全球官方网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "支持邮箱/密码/验证码/滑块/第三方登录，不易触发风控，登录成功后自动保存全球区会话。",
                                 color = P4Palette.TextSecondary,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 lineHeight = 16.sp,
                             )
                             Button(
@@ -434,7 +434,7 @@ internal fun P4GlobalAccountCard(
                                 shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier.fillMaxWidth().height(38.dp),
                             ) {
-                                Text("打开全球区官方网页登录", fontSize = 12.5.sp)
+                                Text("打开全球区官方网页登录", fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { controller.launchCfMirrorSync() },
@@ -448,7 +448,7 @@ internal fun P4GlobalAccountCard(
                     }
                     1 -> {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("全球账号邮箱 + 密码直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("全球账号邮箱 + 密码直登", color = P4Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             P4CompactInput(
                                 value = email,
                                 onValueChange = { email = it },
@@ -470,13 +470,13 @@ internal fun P4GlobalAccountCard(
                                 shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier.fillMaxWidth().height(38.dp),
                             ) {
-                                Text(if (controller.authBusy) "正在登录..." else "密码登录全球区", fontSize = 12.5.sp)
+                                Text(if (controller.authBusy) "正在登录..." else "密码登录全球区", fontSize = 12.sp)
                             }
                         }
                     }
                     else -> {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("邮箱验证码登录（风控自动切 CF 海外节点）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("邮箱验证码登录（风控自动切 CF 海外节点）", color = P4Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             P4CompactInput(
                                 value = email,
                                 onValueChange = { email = it },
@@ -507,7 +507,7 @@ internal fun P4GlobalAccountCard(
                                 shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier.fillMaxWidth().height(38.dp),
                             ) {
-                                Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区", fontSize = 12.5.sp)
+                                Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区", fontSize = 12.sp)
                             }
                         }
                     }
@@ -527,7 +527,7 @@ private fun P4SignedInBody(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("账号标识：${account.displayLabel}", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text("UID：${account.auth.uid}", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+        Text("UID：${account.auth.uid}", color = P4Palette.TextSecondary, fontSize = 12.sp)
         Text("登录方式：${account.loginMethod.labelZh}", color = P4Palette.TextSecondary, fontSize = 12.sp)
         if (account.region == StoreRegion.GLOBAL) {
             Text(
@@ -537,7 +537,7 @@ private fun P4SignedInBody(
                     "CF 海外兜底：未同步（大陆 IP 遇 110004 可点击下方同步）"
                 },
                 color = P4Palette.TextSecondary,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
             )
         }
         Spacer(Modifier.height(4.dp))

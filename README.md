@@ -6,7 +6,13 @@
 
 面向 **PICO VR 头显**的第三方双区 2D 应用商店（基于 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 协议扩展），无需转区即可在同一台头显上**同时登录中国区与全球区账号**、一键切换商店、下载安装与检测本地应用更新，并内置**大陆加速客户端自更新**。
 
-> **兜底提示**：如遇个别应用在头显客户端内**无法下载、无法安装、触发风控或需要全球登录适配（Matrix 适配）**，请直接前往原项目网页端 **[https://pico.kanglives.top/](https://pico.kanglives.top/)** 下载 APK 后手动安装。
+## [v0.1.12](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.12) 新增与修复
+
+- 全球区搜索可合并官方和镜像结果，减少漏搜。双区查更会单独列出检测未完成的应用。
+- 安装、升级和卸载后自动刷新本地列表。更新页新增“清理安装包”，可保留图片缓存。
+- 修复卡片高度不一致、收藏重启后信息丢失和预约应用出现在更新页的问题。
+
+从本仓库 v0.1.11 升级时，请选择相同机型版本直接覆盖安装。详见[更新日志](CHANGELOG.md)。
 
 ---
 
@@ -16,8 +22,8 @@
 
 | 版本 | 适用头显 / 系统 | 界面特点 | 直链下载 |
 | --- | --- | --- | --- |
-| **PSP 版**（`:apps:spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.11.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-psp-os6-v0.1.11.apk) |
-| **P4 Series 版**（`:apps:p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.11.apk](https://github.com/lumia1998/pico-store-lab/releases/latest/download/pico-store-p4-series-os5-v0.1.11.apk) |
+| **PSP 版**（`:apps:spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.12.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-psp-os6-v0.1.12.apk) |
+| **P4 Series 版**（`:apps:p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.12.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-p4-series-os5-v0.1.12.apk) |
 
 ---
 
@@ -26,21 +32,23 @@
 1. **安装到头显**：在头显文件管理器直接点击 APK 安装，或通过 ADB 安装：
    ```sh
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.11.apk
+   adb install -r pico-store-psp-os6-v0.1.12.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.11.apk
+   adb install -r pico-store-p4-series-os5-v0.1.12.apk
    ```
 2. **双区同时登录**：打开 **双区账号** 页，分别登录中国区和全球区账号（AndroidKeyStore 独立加密保存，可同时在线）：
    - **全球区**：支持 **官方网页 SSO（推荐）**、**邮箱 + 密码直登** 与 **邮箱验证码（直连遇风控自动切 CF 海外节点）** 三种登录方式，并支持加密保存 `pico.kanglives.top` CF 会话。
    - **中国区**：手机号 + 短信验证码；若触发风控（错误码 7 / 16），点击 **官方网页 SSO 一键登录**，在内置官方页完成后会自动回填会话。
 3. **浏览与搜索**：
    - 顶部一键切换 **中国区 / 全球区** 与目标头显型号，支持免费/付费筛选与跨区收藏，并自动过滤仅支持预约/未发售（无安装包）的应用。
-   - 全球区默认开启 **全球镜像**（顶部可随时开关），大陆直连不开代理也能搜出完整海外应用（如「疯狂过山车 VR」）、打开外区详情页并在更新中心识别外区被隐藏应用（如 Reality 系列），而 APK 安装包仍 **100% 直连 PICO 官方 CDN 下载**（不消耗镜像流量）。
+   - 开启全球镜像时，全球区搜索并行查询官方和镜像，按应用去重，优先显示名称完全匹配的结果。详情连续两次直连超时后，30 秒内优先查询镜像。关闭全球镜像后仅直连全球官方服务。目录及查更仍优先访问官方服务。未标明价格或有效版本、预约、停售和无可用报价的项目不列入可获取列表。
 4. **下载安装与付费购买**：
-   - **免费 / 已购应用**：详情页点 **获取并安装**（首次需授予“允许安装未知应用”权限），支持大包 **ETag + HTTP Range 断点续传**、**前台服务后台下载保活**、**2× 下载+解包存储余量预检**、**实时下载网速显示与一键取消**、APK 完整性与包名校验及**安装完成后自动清理缓存安装包**；若本机旧版来自第三方渠道导致签名冲突，弹窗提供 **「先卸载旧版（卸载后自动续装已下载官方包）」**，无需重新下载。
-   - **付费未购应用 & 全球区自动 CF 兜底**：付费未购应用点击 **前往网页商店购买**，自动同步已登录 Cookie 打开官方网页商店；全球区免费应用下载如直连官方失败（如大陆 IP 触发 `110004`），客户端**先自动走 `pico.kanglives.top` CF 海外节点完成入库并取回 PICO 官方 CDN 直链**（0 字节 APK 走 CF），若 CF 也失败或尚未同步 CF 会话则弹出引导窗，一键同步 CF 自动重试或直达网页领取/下载。
+   - **免费 / 已购应用**可直接下载安装。支持下载过程中断重试、存储空间预检、网速显示和取消。安装前检查大小、MD5、包名和版本。安装成功后清理已安装版本及旧版安装包，也可在更新页单独清理安装包。
+   - **签名冲突**时，确认新版和本机应用签名不兼容后才提供卸载选项。卸载可能导致本地数据丢失，请先备份。在系统界面确认卸载后可续装缓存包。进程重启后需重新确认续装。
+   - **付费应用**可在内置官方商店购买。购买状态未确认时，可先核对对应地区的账号权益。
+   - **下载链接失效**时，客户端尝试重新获取官方地址。全球区开启镜像且已同步独立 CF 会话时，还可通过 [pico.kanglives.top](https://pico.kanglives.top/) 获取官方 CDN 直链。网络重试失败后可选择网页下载。大小或 MD5 持续不匹配时会停止安装。
 5. **应用更新 & 客户端自更新**：
-   - 打开 **更新** 页，并发扫描（8 线程 + 镜像直查 + 不可达熔断）快速比对双区最新版本，应用升级完成后**实时自动同步为最新状态**，无需反复等待。
+   - 打开 **更新** 页，最多 8 个线程并发比对两区官方版本。全球区直连未命中时可用镜像补查，网络异常时限制重复请求。更新条目标注可用商店来源。检测不完整时单独列出，安装、替换和卸载后自动同步本地版本。
    - **每次启动自动检测客户端本体更新**，优先走实时大陆代理节点（`gh-proxy` / `ghfast` 防缓存，避开 jsDelivr 长缓存滞后），发现新版本直接弹出升级提示窗口，强制校验仓库归属、SHA-256、APK 包名与自身签名证书指纹一致后原地升级；更新页同时提供 **缓存占用统计与一键清理缓存**。
 
 ---

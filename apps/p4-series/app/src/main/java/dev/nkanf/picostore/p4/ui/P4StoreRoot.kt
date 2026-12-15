@@ -120,7 +120,7 @@ fun P4StoreRoot(controller: SpatialStoreController) {
                                 P4Sidebar(controller = controller)
                                 Box(
                                     modifier = Modifier
-                                        .width(1.dp)
+                                        .width(0.5.dp)
                                         .fillMaxHeight()
                                         .background(P4Palette.BorderSubtle),
                                 )
@@ -256,7 +256,7 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("PICO Store P4", color = P4Palette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("PICO Store P4", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -301,7 +301,7 @@ private fun P4CompactTopBar(controller: SpatialStoreController) {
                         .clickable { controller.navigateTo(dest) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(title, color = if (selected) P4Palette.TextPrimary else P4Palette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(title, color = if (selected) P4Palette.TextPrimary else P4Palette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -327,12 +327,12 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                 Text(
                     text = "PICO Store Lab",
                     color = P4Palette.TextPrimary,
-                    fontSize = 19.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
                 Text(
-                    text = "${controller.activeDevice.displayName} · P4 轻量版",
+                    text = "${controller.activeDevice.displayName}  P4 轻量版",
                     color = P4Palette.TextSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -368,7 +368,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                         Text(
                             text = region.shortLabel,
                             color = if (selected) P4Palette.PrimaryContent else P4Palette.TextSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -399,7 +399,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                 )
 
                 Spacer(Modifier.height(6.dp))
-                Text("账号与会话", color = P4Palette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(start = 10.dp))
+                Text("账号与会话", color = P4Palette.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
 
                 P4NavItem(
                     label = "双区账号管理",
@@ -415,7 +415,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = P4Palette.BgCard,
-            border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+            border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
@@ -426,7 +426,7 @@ private fun P4Sidebar(controller: SpatialStoreController) {
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("双区在线状态", color = P4Palette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("双区在线状态", color = P4Palette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 P4AccountDot("国区 CN", controller.cnAccount?.displayLabel)
                 P4AccountDot("全球 Global", controller.globalAccount?.displayLabel)
             }
@@ -482,11 +482,11 @@ private fun P4AccountDot(regionLabel: String, accountLabel: String?) {
                 .clip(CircleShape)
                 .background(if (online) P4Palette.StatusOnline else P4Palette.TextMuted),
         )
-        Text(regionLabel, color = P4Palette.TextSecondary, fontSize = 11.5.sp)
+        Text(regionLabel, color = P4Palette.TextSecondary, fontSize = 12.sp)
         Text(
             text = accountLabel ?: "未登录",
             color = if (online) P4Palette.TextPrimary else P4Palette.TextMuted,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

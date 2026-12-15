@@ -64,19 +64,20 @@ import java.util.Locale
 
 // Minimalist, zero-blur neutral charcoal monochrome palette optimized for PICO 4 / 4 Pro / 4 Ultra.
 object P4Palette {
-    val BgRoot = Color(0xFF101113)
-    val BgSidebar = Color(0xFF15171A)
-    val BgCard = Color(0xFF1C1E22)
-    val BgCardRaised = Color(0xFF26292F)
-    val BgSelected = Color(0xFF2F333B)
-    val BorderSubtle = Color(0xFF2B2E35)
-    val PrimarySurface = Color(0xFFE6E8EC)
-    val PrimaryContent = Color(0xFF141619)
-    val StatusOnline = Color(0xFF4F9D75)
-    val StatusError = Color(0xFFD46A6A)
-    val TextPrimary = Color(0xFFF0F2F5)
-    val TextSecondary = Color(0xFFA0A5AE)
-    val TextMuted = Color(0xFF6F7580)
+    // Radix Slate Dark 1–6 for surfaces, 11–12 for foregrounds.
+    val BgRoot = Color(0xFF111113)
+    val BgSidebar = Color(0xFF18191B)
+    val BgCard = Color(0xFF212225)
+    val BgCardRaised = Color(0xFF272A2D)
+    val BgSelected = Color(0xFF2E3135)
+    val BorderSubtle = Color(0xFF363A3F)
+    val PrimarySurface = Color(0xFFEDEEF0)
+    val PrimaryContent = BgRoot
+    val StatusOnline = Color(0xFF3DD68C)
+    val StatusError = Color(0xFFFF9592)
+    val TextPrimary = Color(0xFFEDEEF0)
+    val TextSecondary = Color(0xFFB0B4BA)
+    val TextMuted = TextSecondary
 }
 
 private val P4DarkScheme = darkColorScheme(
@@ -153,7 +154,7 @@ fun P4RemoteImage(
                 text = fallbackText.trim().take(2).uppercase(Locale.ROOT),
                 color = P4Palette.TextSecondary,
                 fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
+                fontSize = 16.sp,
             )
         }
     }
@@ -167,7 +168,7 @@ fun P4Badge(text: String, background: Color, contentColor: Color = Color.White) 
             .background(background)
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(text = text, color = contentColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text = text, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -209,7 +210,7 @@ fun P4CompactInput(
             Text(
                 text = placeholder,
                 color = P4Palette.TextMuted,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -220,7 +221,7 @@ fun P4CompactInput(
             singleLine = true,
             textStyle = TextStyle(
                 color = P4Palette.TextPrimary,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
             ),
             cursorBrush = SolidColor(P4Palette.TextPrimary),
             keyboardOptions = keyboardOptions,
@@ -249,7 +250,7 @@ fun P4AppCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -276,7 +277,7 @@ fun P4AppCard(
                     Text(
                         text = app.name,
                         color = P4Palette.TextPrimary,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         lineHeight = 19.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -294,13 +295,13 @@ fun P4AppCard(
                         Text(
                             text = formatPriceDisplay(app.price, app.currency),
                             color = P4Palette.TextPrimary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             lineHeight = 16.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         if (app.score != null) {
                             Text(
-                                text = "· ★ ${String.format(Locale.US, "%.1f", app.score)}",
+                                text = "  ★ ${String.format(Locale.US, "%.1f", app.score)}",
                                 color = P4Palette.TextSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
@@ -338,15 +339,17 @@ fun P4AppCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showRegionBadge) P4RegionBadge(app.region)
                     when {
                         hasUpdate -> P4Badge("有更新", P4Palette.BgSelected, P4Palette.TextPrimary)
                         installed != null -> P4Badge("已安装", P4Palette.BgCardRaised, P4Palette.TextSecondary)
                         else -> Text(
                             text = if (app.appVersion.isNotBlank()) "v${app.appVersion}" else app.region.shortLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = P4Palette.TextMuted,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }
@@ -368,7 +371,7 @@ fun P4AppCard(
                             hasUpdate -> "更新"
                             else -> "下载"
                         },
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -382,7 +385,7 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCardRaised,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 10.dp),
@@ -402,7 +405,7 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${task.region.shortLabel} · ${task.appName}",
+                        text = "${task.region.shortLabel}  ${task.appName}",
                         color = P4Palette.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
@@ -412,7 +415,7 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                     Text(
                         text = task.phaseLabel,
                         color = P4Palette.TextSecondary,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -430,15 +433,16 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                             append(formatMb(task.receivedBytes))
                         }
                         if (speedText.isNotEmpty()) {
-                            if (isNotEmpty()) append(" · ")
+                            if (isNotEmpty()) append("  ")
                             append(speedText)
                         }
                     }
                     if (sizeText.isNotEmpty()) {
-                        Text(text = sizeText, color = P4Palette.TextPrimary, fontSize = 12.5.sp, maxLines = 1)
+                        Text(text = sizeText, color = P4Palette.TextPrimary, fontSize = 12.sp, maxLines = 1)
                     }
                     Button(
                         onClick = onCancel,
+                        enabled = task.cancellable,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(30.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -447,7 +451,7 @@ fun P4DownloadFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                             contentColor = P4Palette.TextPrimary,
                         ),
                     ) {
-                        Text("取消", fontSize = 11.5.sp)
+                        Text("取消", fontSize = 12.sp)
                     }
                 }
             }
@@ -513,7 +517,7 @@ fun P4StatusBanner(banner: StatusBanner, onDismiss: () -> Unit) {
                     contentColor = P4Palette.TextPrimary,
                 ),
             ) {
-                Text("知道了", fontSize = 11.5.sp)
+                Text("知道了", fontSize = 12.sp)
             }
         }
     }

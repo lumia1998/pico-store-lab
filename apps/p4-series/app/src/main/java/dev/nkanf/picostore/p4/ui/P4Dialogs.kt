@@ -98,7 +98,7 @@ internal fun P4QuickLoginDialog(region: StoreRegion, controller: SpatialStoreCon
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = P4Palette.BgSidebar,
-                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 620.dp),
@@ -120,7 +120,7 @@ internal fun P4QuickLoginDialog(region: StoreRegion, controller: SpatialStoreCon
                             shape = RoundedCornerShape(9.dp),
                             modifier = Modifier.height(36.dp),
                         ) {
-                            Text("关闭", fontSize = 12.5.sp)
+                            Text("关闭", fontSize = 12.sp)
                         }
                     }
                 }
@@ -143,7 +143,7 @@ internal fun P4SelfUpdateDialog(controller: SpatialStoreController, density: Den
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = P4Palette.BgCard,
-                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
                     .widthIn(max = 560.dp),
@@ -157,30 +157,30 @@ internal fun P4SelfUpdateDialog(controller: SpatialStoreController, density: Den
                     Text(
                         text = "发现客户端新版本 v${latest.versionName}",
                         color = P4Palette.TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = buildString {
                             append("当前版本：v${controller.appVersionName} → 最新版本：v${latest.versionName}")
                             if (sizeText != null) append("（$sizeText）")
-                            append("\n来源：${latest.sourceLabel} · 下载后自动校验 SHA-256 原地升级")
+                            append("\n来源：${latest.sourceLabel}  下载后自动校验 SHA-256 原地升级")
                         },
                         color = P4Palette.TextSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 18.sp,
                     )
                     if (latest.notes.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = P4Palette.BgRoot,
-                            border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                            border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = latest.notes,
                                 color = P4Palette.TextPrimary,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 lineHeight = 19.sp,
                                 modifier = Modifier.padding(12.dp),
                             )
@@ -218,14 +218,14 @@ internal fun P4SelfUpdateDialog(controller: SpatialStoreController, density: Den
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(40.dp),
                         ) {
-                            Text("稍后再说", fontSize = 13.sp)
+                            Text("稍后再说", fontSize = 12.sp)
                         }
                         Button(
                             onClick = { controller.downloadAndInstallSelfUpdate() },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(40.dp),
                         ) {
-                            Text("立即更新本体", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("立即更新本体", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -244,7 +244,7 @@ internal fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = P4Palette.BgCard,
-                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
                     .widthIn(max = 560.dp),
@@ -254,19 +254,19 @@ internal fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "签名冲突 · 需先卸载旧版",
+                        text = "签名冲突  需先卸载旧版",
                         color = P4Palette.TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "本机已安装的「${pending.appName}」来自其他渠道，签名与 PICO 官方商店包不一致，Android 系统禁止直接覆盖更新。",
                         color = P4Palette.TextPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         lineHeight = 19.sp,
                     )
                     Text(
-                        text = "官方新版 APK 已下载并校验完毕，无需重新下载。点击「先卸载旧版」并在系统弹窗确认卸载，返回本应用后将自动继续安装（卸载旧版会清除该应用本地数据）。",
+                        text = "卸载会清除应用的本地数据，请先备份。确认卸载后，将继续安装已下载的新版。",
                         color = P4Palette.TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
@@ -275,7 +275,7 @@ internal fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller
                         Text(
                             text = "系统提示：${pending.detailMessage}",
                             color = P4Palette.TextMuted,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                         )
                     }
                     Button(
@@ -283,7 +283,7 @@ internal fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().height(42.dp),
                     ) {
-                        Text("先卸载旧版（卸载后自动安装新版）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("先卸载旧版（卸载后自动安装新版）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -294,14 +294,14 @@ internal fun P4ConflictInstallDialog(pending: PendingConflictInstall, controller
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(38.dp),
                         ) {
-                            Text("取消", fontSize = 12.5.sp)
+                            Text("取消", fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { controller.retryPendingConflictInstall() },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(38.dp),
                         ) {
-                            Text("已卸载，立即安装", fontSize = 12.5.sp)
+                            Text("已卸载，立即安装", fontSize = 12.sp)
                         }
                     }
                 }
@@ -320,7 +320,7 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = P4Palette.BgCard,
-                border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
                     .widthIn(max = 560.dp),
@@ -330,19 +330,15 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (prompt.needsCfSession) {
-                            "下载受限（${prompt.errorCode ?: 110004}）· 可切 CF 节点重试"
-                        } else {
-                            "下载失败 · 请从网页领取或下载"
-                        },
+                        text = "暂时无法下载",
                         color = P4Palette.TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = prompt.message,
                         color = P4Palette.TextSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 19.sp,
                     )
                     if (prompt.needsCfSession) {
@@ -351,7 +347,7 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().height(42.dp),
                         ) {
-                            Text("同步 CF 海外节点并自动重试（推荐）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("同步 CF 海外节点并自动重试（推荐）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -362,7 +358,7 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f).height(38.dp),
                             ) {
-                                Text("官方网页领取", fontSize = 12.sp)
+                                Text("官方商店", fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { controller.openMirrorWebForRestrictedPrompt() },
@@ -385,7 +381,7 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().height(42.dp),
                         ) {
-                            Text("前往 pico.kanglives.top 网页下载", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("前往 pico.kanglives.top 网页下载", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -396,14 +392,14 @@ internal fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f).height(38.dp),
                             ) {
-                                Text("官方网页商店领取", fontSize = 12.5.sp)
+                                Text("官方商店", fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { controller.dismissRegionRestrictedPrompt() },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f).height(38.dp),
                             ) {
-                                Text("关闭", fontSize = 12.5.sp)
+                                Text("关闭", fontSize = 12.sp)
                             }
                         }
                     }

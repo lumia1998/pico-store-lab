@@ -34,6 +34,33 @@ internal class ApkDownloadException(
     cause: Throwable? = null,
 ) : IllegalStateException(userMessage, cause)
 
+internal fun downloadWithRecovery(
+    first: DownloadInfo,
+    refresh: () -> DownloadInfo?,
+    mirror: () -> DownloadInfo?,
+    transfer: (DownloadInfo) -> File,
+): Pair<DownloadInfo, File> {
+    val tried = mutableSetOf<DownloadInfo>()
+    var failure: ApkDownloadException? = null
+    for (resolve in listOf({ first }, refresh, mirror)) {
+        if (Thread.currentThread().isInterrupted) throw ApkDownloadException("apk_cancelled", "下载已取消")
+        val info = try {
+            resolve()
+        } catch (error: Exception) {
+            if (error is InterruptedException) throw error
+            continue
+        } ?: continue
+        if (info.packageName != first.packageName || info.itemId != first.itemId || !tried.add(info)) continue
+        try {
+            return info to transfer(info)
+        } catch (error: ApkDownloadException) {
+            if (error.code !in setOf("apk_network", "apk_transfer", "apk_expired", "apk_metadata", "apk_invalid")) throw error
+            failure = error
+        }
+    }
+    throw requireNotNull(failure)
+}
+
 internal object ApkArchiveValidator {
     private const val MAX_MANIFEST_BYTES = 4 * 1024 * 1024L
 
@@ -171,6 +198,9 @@ internal class ApkDownloadEngine(
                         conn.setRequestProperty("If-Range", resumeEtag)
                     }
                     val statusCode = conn.responseCode
+                    if (statusCode in listOf(401, 403, 404, 410)) {
+                        throw ApkDownloadException("apk_expired", "下载链接已失效（HTTP $statusCode）")
+                    }
                     onDiagnostic("cdn_response", mapOf("httpStatus" to statusCode.toString()))
                     val responseEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { STRONG_ETAG_REGEX.matches(it) }
                     if (statusCode == HttpURLConnection.HTTP_PARTIAL && canAttemptResume) {
@@ -265,6 +295,9 @@ internal class ApkDownloadEngine(
                     ),
                 )
 
+                if (metadataMismatch) {
+                    throw ApkDownloadException("apk_metadata", "安装包大小或校验值不匹配")
+                }
                 try {
                     moveAtomically(partialFile, finalFile)
                 } catch (error: IOException) {
@@ -342,7 +375,7 @@ internal class ApkDownloadEngine(
         return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L }
     }
 
-    private fun computeMd5(file: File): String {
+    fun computeMd5(file: File): String {
         val digest = MessageDigest.getInstance("MD5")
         file.inputStream().use { input ->
             val buf = ByteArray(65_536)
@@ -412,8 +445,6 @@ class SpatialInstaller(
             val detailSuffix = if (statusMessage.isNotBlank()) "（$statusMessage）" else ""
             when (status) {
                 PackageInstaller.STATUS_SUCCESS -> {
-                    if (pkgName.isNotBlank()) cleanupInstalledPackageApks(pkgName)
-                    onStatus("安装完成（已自动清理安装包缓存）", false)
                     onInstalled(pkgName)
                 }
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -431,8 +462,9 @@ class SpatialInstaller(
                 PackageInstaller.STATUS_FAILURE_ABORTED -> onStatus("已取消安装", false)
                 PackageInstaller.STATUS_FAILURE_STORAGE -> onStatus("设备存储空间不足，安装失败$detailSuffix", true)
                 PackageInstaller.STATUS_FAILURE_CONFLICT -> {
-                    onStatus("应用签名与本机已有版本冲突，需先卸载旧版本再安装$detailSuffix", true)
-                    if (pkgName.isNotBlank()) onConflict(pkgName, statusMessage)
+                    val other = intent.getStringExtra(PackageInstaller.EXTRA_OTHER_PACKAGE_NAME)
+                    onStatus("安装包与已有应用冲突$detailSuffix", true)
+                    if (pkgName.isNotBlank() && (other.isNullOrBlank() || other == pkgName)) onConflict(pkgName, statusMessage)
                 }
                 PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> onStatus("该安装包与当前头显系统/设备不兼容$detailSuffix", true)
                 PackageInstaller.STATUS_FAILURE_INVALID -> onStatus("安装包无效或已损坏$detailSuffix", true)
@@ -495,17 +527,48 @@ class SpatialInstaller(
         return freed
     }
 
-    private fun cleanupInstalledPackageApks(packageName: String) {
-        val prefix = "$packageName-"
-        downloadDir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".apk") }
-            ?.forEach { runCatching { it.delete() } }
+    fun cachedApk(name: String): File {
+        require(name == File(name).name && name.endsWith(".apk"))
+        return File(downloadDir, name)
+    }
+
+    fun cleanupInstalledPackageApks(packageName: String, installedVersion: Long) {
+        val pattern = Regex("${Regex.escape(packageName)}-([0-9]+)-[a-f0-9]{32}\\.apk")
+        downloadDir.listFiles()?.forEach { file ->
+            val version = pattern.matchEntire(file.name)?.groupValues?.get(1)?.toLongOrNull()
+            if (version != null && version <= installedVersion) file.delete()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun confirmedSignerConflict(apk: File, pkg: String): Boolean = runCatching {
+        if (pkg == context.packageName) return false
+        val pm = context.packageManager
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val installed = pm.getPackageInfo(pkg, flags)
+        if ((installed.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) return false
+        val incoming = pm.getPackageArchiveInfo(apk.path, flags) ?: return false
+        if (incoming.packageName != pkg || incoming.longVersionCode < installed.longVersionCode) return false
+        fun lineage(info: SigningInfo?): Set<String> {
+            val signers = info?.signingCertificateHistory ?: info?.apkContentsSigners ?: return emptySet()
+            return ApkPackageVerifier.sha256Fingerprints(signers.map { it.toByteArray() })
+        }
+        val old = lineage(installed.signingInfo)
+        val next = lineage(incoming.signingInfo)
+        old.isNotEmpty() && next.isNotEmpty() && old.intersect(next).isEmpty()
+    }.getOrDefault(false)
+
+    fun verifyCached(apk: File, pkg: String, version: Long) {
+        require(apk.parentFile == downloadDir && apk.isFile && version > 0L &&
+            apk.name == "$pkg-$version-${engine.computeMd5(apk)}.apk") { "缓存安装包已变化，请重新下载" }
+        verifyApkBeforeInstall(apk, pkg, expectedVersion = version)
     }
 
     fun verifyApkBeforeInstall(
         apk: File,
         expectedPackageName: String,
         requireMatchingSelfSignature: Boolean = false,
+        expectedVersion: Long? = null,
     ) {
         val pm = context.packageManager
         val archiveFlags = if (requireMatchingSelfSignature) PackageManager.GET_SIGNING_CERTIFICATES else 0
@@ -515,6 +578,7 @@ class SpatialInstaller(
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(apk.absolutePath, archiveFlags)
         }
+        require(expectedVersion == null || archiveInfo?.longVersionCode == expectedVersion) { "安装包版本与下载信息不一致" }
         val apkDigests = if (requireMatchingSelfSignature) {
             ApkPackageVerifier.extractSignerDigests(archiveInfo?.signingInfo)
         } else {
@@ -545,8 +609,8 @@ class SpatialInstaller(
         )
     }
 
-    fun installApk(apk: File, packageName: String, requireMatchingSelfSignature: Boolean = false) {
-        verifyApkBeforeInstall(apk, packageName, requireMatchingSelfSignature)
+    fun installApk(apk: File, packageName: String, requireMatchingSelfSignature: Boolean = false, expectedVersion: Long? = null) {
+        verifyApkBeforeInstall(apk, packageName, requireMatchingSelfSignature, expectedVersion)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setSize(apk.length())

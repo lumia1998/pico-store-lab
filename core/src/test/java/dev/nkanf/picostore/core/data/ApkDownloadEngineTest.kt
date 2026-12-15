@@ -31,7 +31,7 @@ class ApkDownloadEngineTest {
     )
 
     @Test
-    fun staleMd5AndSizeMetadataStillSucceedsForValidReadableApk() = inTempDir { dir ->
+    fun staleMd5AndSizeNeverPromotedToVerifiedApk() = inTempDir { dir ->
         val events = mutableListOf<String>()
         var requestedIdentityEncoding = false
         val staleInfo = baseInfo.copy(
@@ -55,10 +55,71 @@ class ApkDownloadEngineTest {
             onDiagnostic = { event, _ -> events += event },
         )
 
-        val downloaded = engine.download(staleInfo) { _, _ -> }
+        val failure = runCatching { engine.download(staleInfo) { _, _ -> } }.exceptionOrNull()
+        assertEquals("apk_metadata", (failure as ApkDownloadException).code)
         assertTrue(requestedIdentityEncoding)
-        assertArrayEquals(validApkBytes, downloaded.readBytes())
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
         assertTrue("Expected metadata_difference diagnostic", "metadata_difference" in events)
+    }
+
+    @Test fun refreshedMetadataForSameUrlCanRecoverWithoutRelaxingChecks() = inTempDir { dir ->
+        val engine = ApkDownloadEngine(dir, openConnection = {
+            fakeConnection(validApkBytes, contentLength = validApkBytes.size.toLong())
+        }, pauseMs = {})
+        for (stale in listOf(baseInfo.copy(md5 = "0".repeat(32)), baseInfo.copy(size = baseInfo.size + 1))) {
+            var refreshes = 0
+            val (verified, apk) = downloadWithRecovery(stale, { refreshes++; baseInfo }, { error("unexpected mirror") }) {
+                engine.download(it) { _, _ -> }
+            }
+            assertEquals(1, refreshes)
+            assertEquals(baseInfo, verified)
+            assertArrayEquals(validApkBytes, apk.readBytes())
+            assertTrue(apk.delete())
+        }
+    }
+
+    @Test fun persistentWrongDigestNeverInstallsOrLoops() = inTempDir { dir ->
+        val stale = baseInfo.copy(md5 = "0".repeat(32))
+        var transfers = 0
+        val engine = ApkDownloadEngine(dir, openConnection = {
+            transfers++
+            fakeConnection(validApkBytes, contentLength = validApkBytes.size.toLong())
+        }, pauseMs = {})
+        val failure = runCatching {
+            downloadWithRecovery(stale, { stale }, { stale.copy(url = "https://cdn.picoxr.com/other.apk") }) {
+                engine.download(it) { _, _ -> }
+            }
+        }.exceptionOrNull()
+        assertEquals("apk_metadata", (failure as ApkDownloadException).code)
+        assertEquals(2, transfers)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun expiredUrlRefreshesOnceThenUsesDistinctFallback() = inTempDir { dir ->
+        val urls = mutableListOf<String>()
+        val fallback = baseInfo.copy(url = "https://cdn.picoxr.com/new.apk")
+        val engine = ApkDownloadEngine(dir, openConnection = { url ->
+            urls += url
+            fakeConnection(validApkBytes, contentLength = validApkBytes.size.toLong(), status = if (url == baseInfo.url) 403 else 200)
+        }, pauseMs = {})
+        var refreshed = 0
+        val result = downloadWithRecovery(baseInfo, { refreshed++; baseInfo }, { fallback }) {
+            engine.download(it) { _, _ -> }
+        }
+        assertEquals(1, refreshed)
+        assertEquals(listOf(baseInfo.url, fallback.url), urls)
+        assertArrayEquals(validApkBytes, result.second.readBytes())
+    }
+
+    @Test fun storageOrCancellationNeverRetriesOtherSources() {
+        for (code in listOf("apk_space", "apk_cancelled", "apk_storage")) {
+            val failure = runCatching {
+                downloadWithRecovery(baseInfo, { error("unexpected refresh") }, { error("unexpected fallback") }) {
+                    throw ApkDownloadException(code, "stop")
+                }
+            }.exceptionOrNull()
+            assertEquals(code, (failure as ApkDownloadException).code)
+        }
     }
 
     @Test

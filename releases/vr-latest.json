@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.11",
-  "versionName": "0.1.11",
-  "versionCode": 12,
-  "publishedAt": "2026-12-15T11:36:00+08:00",
-  "notes": "体验稳定性优化与单根多模块架构重构：1. 新增前台下载保活服务（DownloadKeepAliveService），大体积 VR 安装包息屏或切窗口持续稳定下载；2. 下载前存储空间预检升级为 2× 包体余量（下载+解包），提前规避装到一半空间不足；3. Compose 进度条与提示条独立重组槽位，消除下载时列表卡顿；4. 合并为单根多模块 Gradle 工程（:core 共享核心库），拆分超大 UI/状态文件，去除 PSP 重复图标并转 WebP 瘦身约 840 KB，统一双端 ProGuard 与备份排除规则。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.11",
+  "tag": "vr-v0.1.12",
+  "versionName": "0.1.12",
+  "versionCode": 13,
+  "publishedAt": "2026-12-15T14:58:57+08:00",
+  "notes": "全球区搜索合并官方和镜像结果，优化双区查更与安装后刷新。修复预约过滤、应用卡片对齐和收藏信息恢复，支持失效链接重试、签名冲突确认续装与单独清理安装包。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.12",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.11.apk",
-      "size": 34337835,
-      "sha256": "282a7191e6d5ca4ab88e31916c9a5b5468f382b6786a640ac546ded8413cff05",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.11/pico-store-psp-os6-v0.1.11.apk"
+      "fileName": "pico-store-psp-os6-v0.1.12.apk",
+      "size": 27340362,
+      "sha256": "551195370feab971035bd1544a7d52d6fdbf8371aafb70e4dfc66f7ecd51ce22",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-psp-os6-v0.1.12.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.11.apk",
-      "size": 23528755,
-      "sha256": "ef9ec2d28c6f2aeebf41faae6e9c5048dc23d7f13403504ae983c65cbe1fcd27",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.11/pico-store-p4-series-os5-v0.1.11.apk"
+      "fileName": "pico-store-p4-series-os5-v0.1.12.apk",
+      "size": 18904193,
+      "sha256": "a109596023df83d3a9f3eeaf4c8f3c8506430e1c4c227d8f6752fa15db3e414e",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-p4-series-os5-v0.1.12.apk"
     }
   }
 }

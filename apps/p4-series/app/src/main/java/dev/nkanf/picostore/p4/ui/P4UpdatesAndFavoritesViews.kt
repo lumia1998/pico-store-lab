@@ -99,17 +99,22 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("本地应用与双区更新中心", color = P4Palette.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text("扫描头显已安装的第三方应用，并发比对国区与全球区最新版本", color = P4Palette.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("应用更新", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             val cacheMb = String.format(Locale.US, "%.1f MB", controller.cacheSizeBytes / (1024.0 * 1024.0))
             OutlinedButton(
+                onClick = { controller.clearAppCaches(apksOnly = true) },
+                enabled = controller.canClearCaches,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(44.dp),
+            ) { Text("清理安装包", fontSize = 12.sp) }
+            OutlinedButton(
                 onClick = { controller.clearAppCaches() },
-                enabled = controller.downloadTask?.isActive != true,
+                enabled = controller.canClearCaches,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.height(44.dp),
             ) {
-                Text("清理缓存 ($cacheMb)", maxLines = 1, fontSize = 12.5.sp)
+                Text("清理缓存 ($cacheMb)", maxLines = 1, fontSize = 12.sp)
             }
             Button(
                 onClick = { controller.scanLocalAndCheckUpdates() },
@@ -122,7 +127,7 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
         }
         HorizontalDivider(color = P4Palette.BorderSubtle)
 
-        if (controller.checkingUpdates) {
+        if (controller.checkingUpdates && !controller.hasScannedUpdates) {
             val progress = controller.updateScanProgress
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -164,22 +169,29 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
                 items(controller.availableUpdates, key = { it.installed.packageName }) { candidate ->
                     P4UpdateRow(candidate = candidate, controller = controller, isUpdate = true)
                 }
-            } else if (controller.hasScannedUpdates) {
+            } else if (controller.hasScannedUpdates && controller.incompleteApps.isEmpty() && controller.upToDateApps.isNotEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = P4Palette.BgCard,
-                        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("所有已匹配商店的本地应用均为最新版本", color = P4Palette.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text("更新检测会自动同时查询中国区与全球区商店，并标注对应区域。", color = P4Palette.TextSecondary, fontSize = 13.sp)
+                            Text("所有已匹配商店的本地应用均为最新版本", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("更新检测会自动同时查询中国区与全球区商店，并标注对应区域。", color = P4Palette.TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
             }
 
+            if (controller.incompleteApps.isNotEmpty()) {
+                item {
+                    Text("双区检测未完成（${controller.incompleteApps.size}）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(controller.incompleteApps.joinToString("、") { it.label }, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = P4Palette.TextSecondary)
+                }
+            }
             if (controller.upToDateApps.isNotEmpty()) {
                 item { Text("已是最新（${controller.upToDateApps.size}）", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                 items(controller.upToDateApps, key = { "ok:${it.installed.packageName}" }) { candidate ->
@@ -189,11 +201,11 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
 
             if (controller.unmatchedInstalledApps.isNotEmpty()) {
                 item { Text("其他已安装本地应用（${controller.unmatchedInstalledApps.size}）", color = P4Palette.TextSecondary, fontSize = 14.sp) }
-                items(controller.unmatchedInstalledApps.take(30), key = { "raw:${it.packageName}" }) { app ->
+                items(controller.unmatchedInstalledApps, key = { "raw:${it.packageName}" }) { app ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = P4Palette.BgCard,
-                        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+                        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -203,7 +215,7 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.label, color = P4Palette.TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text("${app.packageName} · v${app.versionName} (${app.versionCode})", color = P4Palette.TextSecondary, fontSize = 12.sp)
+                                Text("${app.packageName}  v${app.versionName} (${app.versionCode})", color = P4Palette.TextSecondary, fontSize = 12.sp)
                             }
                             OutlinedButton(onClick = { controller.openInstalledApp(app.packageName) }, shape = RoundedCornerShape(10.dp)) {
                                 Text("打开")
@@ -228,7 +240,7 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -239,9 +251,9 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "客户端版本与在线升级 · ${controller.appEditionLabel}",
+                        text = "客户端版本与在线升级  ${controller.appEditionLabel}",
                         color = P4Palette.TextPrimary,
-                        fontSize = 15.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
@@ -249,15 +261,15 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
                             controller.selfUpdateChecking -> "正在通过${controller.selfUpdateMirrorMode.labelZh}检查最新版本..."
                             hasUpdate && latest != null -> buildString {
                                 append("发现新版本 v${latest.versionName}（${latest.tag}）")
-                                if (sizeText != null) append(" · $sizeText")
-                                append(" · 来源：${latest.sourceLabel}")
+                                if (sizeText != null) append("  $sizeText")
+                                append("  来源：${latest.sourceLabel}")
                             }
-                            latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新 · 来源：${latest.sourceLabel}"
-                            controller.selfUpdateError != null -> "当前 v${controller.appVersionName} · 检测失败：${controller.selfUpdateError}"
-                            else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
+                            latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新  来源：${latest.sourceLabel}"
+                            controller.selfUpdateError != null -> "当前 v${controller.appVersionName}  检测失败：${controller.selfUpdateError}"
+                            else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode})  支持大陆镜像自动加速与 SHA-256 校验"
                         },
                         color = if (hasUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -283,7 +295,7 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("下载线路：", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+                Text("下载线路：", color = P4Palette.TextSecondary, fontSize = 12.sp)
                 UpdateMirrorMode.entries.forEach { mode ->
                     val selected = controller.selfUpdateMirrorMode == mode
                     Box(
@@ -307,7 +319,7 @@ private fun P4ClientSelfUpdateCard(controller: SpatialStoreController) {
                 Text(
                     text = latest.notes,
                     color = P4Palette.TextSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -321,15 +333,15 @@ private fun P4StatCard(title: String, value: String, highlight: Boolean, modifie
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+            Text(title, color = P4Palette.TextSecondary, fontSize = 12.sp)
             Text(
                 text = value,
                 color = P4Palette.TextPrimary,
-                fontSize = 26.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -342,7 +354,7 @@ private fun P4UpdateRow(candidate: AppUpdateCandidate, controller: SpatialStoreC
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = P4Palette.BgCard,
-        border = BorderStroke(1.dp, P4Palette.BorderSubtle),
+        border = BorderStroke(0.5.dp, P4Palette.BorderSubtle),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -359,7 +371,8 @@ private fun P4UpdateRow(candidate: AppUpdateCandidate, controller: SpatialStoreC
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(candidate.remote.name, color = P4Palette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(candidate.remote.name, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = P4Palette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     P4RegionBadge(candidate.region)
                 }
                 val localVer = "v${candidate.installed.versionName} (${candidate.installed.versionCode})"
@@ -369,9 +382,9 @@ private fun P4UpdateRow(candidate: AppUpdateCandidate, controller: SpatialStoreC
                     "(${candidate.remote.versionCode})"
                 }
                 Text(
-                    text = if (isUpdate) "本地 $localVer  →  商店最新 $remoteVer" else "本地 $localVer · 已是最新",
+                    text = if (isUpdate) "本地 $localVer  →  $remoteVer" + (if (candidate.incomplete) "  部分来源未验证" else "") else "本地 $localVer  已是最新",
                     color = if (isUpdate) P4Palette.TextPrimary else P4Palette.TextSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
             }
             OutlinedButton(onClick = { controller.openDetailFromCandidate(candidate) }, shape = RoundedCornerShape(10.dp)) {
@@ -379,7 +392,7 @@ private fun P4UpdateRow(candidate: AppUpdateCandidate, controller: SpatialStoreC
             }
             if (isUpdate) {
                 Button(onClick = { controller.downloadAndInstall(candidate.remote) }, shape = RoundedCornerShape(10.dp)) {
-                    Text(if (regionSignedIn) "立即更新" else "登录${candidate.region.shortLabel}更新")
+                    Text(if (!regionSignedIn) "登录更新" else if (candidate.remote.requiresPurchase) "前往购买" else "立即更新")
                 }
             } else {
                 Button(onClick = { controller.openInstalledApp(candidate.installed.packageName) }, shape = RoundedCornerShape(10.dp)) {
@@ -396,13 +409,13 @@ internal fun P4FavoritesView(controller: SpatialStoreController) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
             Text("我的收藏", color = P4Palette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("跨区保存你关注的中国区与全球区应用（共 ${favorites.size} 款）", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
+            Text("跨区保存你关注的中国区与全球区应用（共 ${favorites.size} 款）", color = P4Palette.TextSecondary, fontSize = 12.sp)
         }
         HorizontalDivider(color = P4Palette.BorderSubtle)
         if (favorites.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("暂无收藏应用", color = P4Palette.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("暂无收藏应用", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("在国区或全球区商店点击卡片右上角的星标即可收藏。", color = P4Palette.TextSecondary)
                 }
             }

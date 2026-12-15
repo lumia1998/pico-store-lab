@@ -189,7 +189,7 @@ fun AppGridCard(
                     )
                     if (app.score != null) {
                         Text(
-                            text = "· ★ ${String.format(Locale.US, "%.1f", app.score)}",
+                            text = "  ★ ${String.format(Locale.US, "%.1f", app.score)}",
                             style = PicoTheme.typography.labelSmall,
                             color = PicoTheme.colorScheme.labelSecondary,
                         )
@@ -219,22 +219,21 @@ fun AppGridCard(
             }
         }
 
-        if (app.summary.isNotBlank()) {
-            Text(
-                text = app.summary,
-                style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = app.summary.ifBlank { " " },
+            style = PicoTheme.typography.bodySmall,
+            color = PicoTheme.colorScheme.labelSecondary,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showRegionBadge) {
                     RegionTagChip(app.region)
                 }
@@ -249,6 +248,8 @@ fun AppGridCard(
                     )
                     else -> Text(
                         text = if (app.appVersion.isNotBlank()) "v${app.appVersion}" else app.region.shortLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = PicoTheme.typography.labelSmall,
                         color = PicoTheme.colorScheme.labelTertiary,
                     )
@@ -298,7 +299,7 @@ fun DownloadProgressFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "${task.region.shortLabel} · ${task.appName}",
+                    text = "${task.region.shortLabel}  ${task.appName}",
                     style = PicoTheme.typography.titleSmall,
                     color = PicoTheme.colorScheme.labelPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -326,7 +327,7 @@ fun DownloadProgressFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                         append(formatMegabytes(task.receivedBytes))
                     }
                     if (speedText.isNotEmpty()) {
-                        if (isNotEmpty()) append(" · ")
+                        if (isNotEmpty()) append("  ")
                         append(speedText)
                     }
                 }
@@ -337,7 +338,7 @@ fun DownloadProgressFooter(task: DownloadTaskState, onCancel: () -> Unit = {}) {
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
                 }
-                Button(
+                if (task.cancellable) Button(
                     onClick = onCancel,
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(

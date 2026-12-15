@@ -202,7 +202,7 @@ fun SelfUpdatePromptDialog(controller: SpatialStoreController) {
 fun ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialStoreController) {
     AlertDialog(
         onDismissRequest = { controller.dismissConflictInstallDialog() },
-        title = { Text("签名冲突 · 需先卸载旧版") },
+        title = { Text("签名冲突  需先卸载旧版") },
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -211,7 +211,7 @@ fun ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialSt
                     color = PicoTheme.colorScheme.labelPrimary,
                 )
                 Text(
-                    text = "官方新版 APK 已下载并校验完毕，无需重新下载。点击「先卸载旧版」并在系统弹窗确认卸载，返回本应用后将自动继续安装（卸载旧版会清除该应用本地数据）。",
+                    text = "卸载会清除应用的本地数据，请先备份。确认卸载后，将继续安装已下载的新版。",
                     style = PicoTheme.typography.bodySmall,
                     color = PicoTheme.colorScheme.labelSecondary,
                 )
@@ -271,11 +271,7 @@ fun RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller: SpatialSt
         onDismissRequest = { controller.dismissRegionRestrictedPrompt() },
         title = {
             Text(
-                if (prompt.needsCfSession) {
-                    "下载受限（${prompt.errorCode ?: 110004}）· 可切 CF 节点重试"
-                } else {
-                    "下载失败 · 请从网页领取或下载"
-                },
+                "暂时无法下载",
             )
         },
         content = {
@@ -309,7 +305,7 @@ fun RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller: SpatialSt
                                 contentColor = PicoTheme.colorScheme.labelPrimary,
                             ),
                         ) {
-                            Text("官方网页领取")
+                            Text("官方商店")
                         }
                         Button(
                             modifier = Modifier.weight(1f),
@@ -350,7 +346,7 @@ fun RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller: SpatialSt
                                 contentColor = PicoTheme.colorScheme.labelPrimary,
                             ),
                         ) {
-                            Text("官方网页领取")
+                            Text("官方商店")
                         }
                         Button(
                             modifier = Modifier.weight(1f),

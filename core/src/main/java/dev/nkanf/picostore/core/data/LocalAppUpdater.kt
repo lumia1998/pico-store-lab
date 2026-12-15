@@ -3,7 +3,9 @@ package dev.nkanf.picostore.core.data
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
+import dev.nkanf.picostore.core.sdk.StoreApiException
+import dev.nkanf.picostore.core.sdk.UnavailableItemException
+import dev.nkanf.picostore.core.sdk.UnlistedItemException
 import dev.nkanf.picostore.core.sdk.DualRegionClient
 import dev.nkanf.picostore.core.sdk.PicoAuth
 import dev.nkanf.picostore.core.sdk.PicoDevice
@@ -12,7 +14,8 @@ import dev.nkanf.picostore.core.sdk.StoreConfig
 import dev.nkanf.picostore.core.sdk.StoreRegion
 import dev.nkanf.picostore.core.sdk.StoreTarget
 import org.json.JSONObject
-import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import dev.nkanf.picostore.core.sdk.asPublicItem
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -29,8 +32,18 @@ data class AppUpdateCandidate(
     val installed: InstalledAppInfo,
     val remote: PublicItem,
     val hasUpdate: Boolean,
+    val alternative: PublicItem? = null,
+    val incomplete: Boolean = false,
 ) {
     val region: StoreRegion get() = remote.region
+
+    fun withInstalled(current: InstalledAppInfo): AppUpdateCandidate {
+        val other = alternative
+        val swap = other != null && remote.versionCode <= current.versionCode && other.versionCode > current.versionCode
+        val best = if (swap) requireNotNull(other) else remote
+        return copy(installed = current, remote = best, hasUpdate = best.versionCode > current.versionCode,
+            alternative = if (swap) remote else other)
+    }
 }
 
 data class UpdateScanSummary(
@@ -38,6 +51,7 @@ data class UpdateScanSummary(
     val updates: List<AppUpdateCandidate>,
     val upToDate: List<AppUpdateCandidate>,
     val unmatchedInstalled: List<InstalledAppInfo>,
+    val incompleteApps: List<InstalledAppInfo> = emptyList(),
 )
 
 class TrackedAppsStore(
@@ -89,7 +103,9 @@ class LocalAppScanner(
         "com.qti.",
     )
 
-    fun readInstalled(packageName: String): InstalledAppInfo? = runCatching {
+    fun readInstalled(packageName: String): InstalledAppInfo? = runCatching { findInstalled(packageName) }.getOrNull()
+
+    fun findInstalled(packageName: String): InstalledAppInfo? = try {
         val pm = context.packageManager
         val info = pm.getPackageInfo(packageName, 0)
         val appInfo = info.applicationInfo
@@ -102,13 +118,15 @@ class LocalAppScanner(
             isSystemApp = isSystem,
             preferredRegion = trackedApps.preferredRegion(packageName),
         )
-    }.getOrNull()
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        null
+    }
 
     fun scanCandidateApps(extraKnownPackages: Set<String> = emptySet()): List<InstalledAppInfo> {
         val pm = context.packageManager
         val tracked = trackedApps.allTrackedPackages()
         val selfPkg = context.packageName
-        val packages = runCatching { pm.getInstalledPackages(0) }.getOrDefault(emptyList())
+        val packages = pm.getInstalledPackages(0)
         return packages.mapNotNull { pkg ->
             val name = pkg.packageName
             if (name == selfPkg || name == "android") return@mapNotNull null
@@ -117,9 +135,8 @@ class LocalAppScanner(
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
             val explicitlyTracked = name in tracked || name in extraKnownPackages
-            val hasLauncher = pm.getLaunchIntentForPackage(name) != null
             // Include all user-installed apps, tracked/catalog apps, and user-launchable updated system apps.
-            if (isSystem && !explicitlyTracked && !(isUpdatedSystem && hasLauncher)) return@mapNotNull null
+            if (isSystem && !explicitlyTracked && !(isUpdatedSystem && pm.getLaunchIntentForPackage(name) != null)) return@mapNotNull null
             InstalledAppInfo(
                 packageName = name,
                 label = runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault(name).ifBlank { name },
@@ -156,157 +173,77 @@ class CrossRegionUpdateChecker(
         }
         val cnConfig = StoreConfig.forRegion(StoreRegion.CN, device)
         val globalConfig = StoreConfig.forRegion(StoreRegion.GLOBAL, device)
-        val globalMirrorCatalog: Map<String, PublicItem> = if (useGlobalWebMirror) {
-            runCatching { client.webMirrorCatalogByPackage(globalConfig, timeoutMs = 8_000) }.getOrDefault(emptyMap())
-        } else {
-            emptyMap()
-        }
-        val poolSize = minOf(8, installedApps.size).coerceAtLeast(1)
-        val pool = Executors.newFixedThreadPool(poolSize)
-        val globalDirectTransportFailures = AtomicInteger(0)
-        val cnDirectTransportFailures = AtomicInteger(0)
+        val pool = Executors.newFixedThreadPool(minOf(8, installedApps.size * 2))
+        val cn = RegionLookup(cnConfig, cnAuth)
+        val global = RegionLookup(globalConfig, globalAuth)
+        val mirror by lazy { runCatching { client.webMirrorCatalogByPackage(globalConfig, 4_000) }.getOrNull() }
+        val searchBudget = AtomicInteger(8)
+        val searchFailures = AtomicInteger()
+        val completed = AtomicInteger()
+        fun lookup(app: InstalledAppInfo, region: RegionLookup) = CompletableFuture.supplyAsync({
+            val direct = region.lookup(app.packageName)
+            if (region !== global || !useGlobalWebMirror || direct.item != null || direct.excluded) return@supplyAsync direct
+            val catalog = mirror
+            val match = catalog?.get(app.packageName)
+            if (match != null) return@supplyAsync Lookup(match, direct.failed)
+            if (app.isSystemApp || app.label.isBlank() || app.label == app.packageName ||
+                searchFailures.get() >= 2 || searchBudget.getAndDecrement() <= 0) return@supplyAsync direct
+            val found = runCatching {
+                val name = trackedApps?.trackedTarget(app.packageName)?.name?.takeIf { it != app.packageName } ?: app.label
+                client.mirrorSearch(name.trim().take(48), globalConfig, timeoutMs = 3_000)
+                    .items.firstOrNull { it.packageName == app.packageName }
+            }.onFailure { searchFailures.incrementAndGet() }.getOrNull()
+            if (found != null) Lookup(found.asPublicItem(globalConfig), direct.failed) else direct
+        }, pool)
+
         try {
-            val total = installedApps.size
-            var completed = 0
-            val lock = Any()
             val futures = installedApps.map { app ->
-                pool.submit(
-                    Callable {
-                        val match = lookupBestMatch(
-                            app = app,
-                            cnConfig = cnConfig,
-                            globalConfig = globalConfig,
-                            activeRegion = activeRegion,
-                            cnAuth = cnAuth,
-                            globalAuth = globalAuth,
-                            useGlobalWebMirror = useGlobalWebMirror,
-                            globalMirrorCatalog = globalMirrorCatalog,
-                            trackedApps = trackedApps,
-                            cnDirectTransportFailures = cnDirectTransportFailures,
-                            globalDirectTransportFailures = globalDirectTransportFailures,
-                        )
-                        synchronized(lock) {
-                            completed++
-                            onProgress(completed, total)
-                        }
-                        app to match
-                    },
-                )
-            }
-            val updates = mutableListOf<AppUpdateCandidate>()
-            val upToDate = mutableListOf<AppUpdateCandidate>()
-            val unmatched = mutableListOf<InstalledAppInfo>()
-            for (future in futures) {
-                val (app, match) = future.get()
-                if (match == null) {
-                    unmatched += app
-                } else if (match.hasUpdate) {
-                    updates += match
-                } else {
-                    upToDate += match
+                lookup(app, cn).thenCombine(lookup(app, global)) { china, overseas ->
+                    val best = pickBestStoreItem(app.versionCode, app.preferredRegion ?: activeRegion, china.item, overseas.item)
+                    val other = if (best?.region == StoreRegion.GLOBAL) china.item else overseas.item
+                    val incomplete = china.failed || overseas.failed
+                    val candidate = best?.let {
+                        AppUpdateCandidate(app, it, it.versionCode > app.versionCode, other, incomplete)
+                    }
+                    synchronized(completed) { onProgress(completed.incrementAndGet(), installedApps.size) }
+                    Triple(app, candidate, incomplete)
                 }
             }
+            val results = futures.map { it.get() }
+            val matched = results.mapNotNull { it.second }.sortedBy { it.remote.name.lowercase() }
             return UpdateScanSummary(
-                totalScanned = total,
-                updates = updates.sortedBy { it.remote.name.lowercase() },
-                upToDate = upToDate.sortedBy { it.remote.name.lowercase() },
-                unmatchedInstalled = unmatched,
+                installedApps.size,
+                matched.filter { it.hasUpdate },
+                matched.filter { !it.hasUpdate && !it.incomplete },
+                results.filter { it.second == null && !it.third }.map { it.first },
+                results.filter { it.third && it.second?.hasUpdate != true }.map { it.first },
             )
         } finally {
             pool.shutdownNow()
         }
     }
 
-    private fun lookupBestMatch(
-        app: InstalledAppInfo,
-        cnConfig: StoreConfig,
-        globalConfig: StoreConfig,
-        activeRegion: StoreRegion,
-        cnAuth: PicoAuth?,
-        globalAuth: PicoAuth?,
-        useGlobalWebMirror: Boolean,
-        globalMirrorCatalog: Map<String, PublicItem>,
-        trackedApps: TrackedAppsStore?,
-        cnDirectTransportFailures: AtomicInteger,
-        globalDirectTransportFailures: AtomicInteger,
-    ): AppUpdateCandidate? {
-        val cnItem = if (cnDirectTransportFailures.get() < 3) {
-            val result = runCatching { client.itemByPackageFast(app.packageName, cnConfig, cnAuth, timeoutMs = 4_500) }
-            val err = result.exceptionOrNull()
-            if (err != null && (err as? dev.nkanf.picostore.core.sdk.StoreApiException)?.errorCode == null) {
-                cnDirectTransportFailures.incrementAndGet()
-            } else if (err == null) {
-                cnDirectTransportFailures.set(0)
-            }
-            result.getOrNull()
-        } else {
-            null
-        }
+    private data class Lookup(val item: PublicItem?, val failed: Boolean, val excluded: Boolean = false)
 
-        // When Global mirror is enabled, match the preloaded catalog in O(1) first so China IPs never stall
-        // waiting for 30+ blocked appstore-us.picoxr.com lookups.
-        var globalItem: PublicItem? = if (useGlobalWebMirror) globalMirrorCatalog[app.packageName] else null
-        if (globalItem == null && globalDirectTransportFailures.get() < 2) {
-            val result = runCatching { client.itemByPackageFast(app.packageName, globalConfig, globalAuth, timeoutMs = 4_500) }
-            val err = result.exceptionOrNull()
-            if (err != null && (err as? dev.nkanf.picostore.core.sdk.StoreApiException)?.errorCode == null) {
-                globalDirectTransportFailures.incrementAndGet()
-            } else if (err == null) {
-                globalDirectTransportFailures.set(0)
-            }
-            globalItem = result.getOrNull()
-        }
-        if (globalItem == null && useGlobalWebMirror) {
-            val trackedTarget = trackedApps?.trackedTarget(app.packageName)
-            if (trackedTarget != null) {
-                globalItem = runCatching {
-                    client.item(trackedTarget, globalConfig, globalAuth, useGlobalWebMirror = true)
-                }.getOrNull()
-            }
-            if (globalItem == null && cnItem == null && !app.isSystemApp &&
-                app.label.isNotBlank() && app.label != app.packageName
-            ) {
-                val query = app.label.trim().take(48)
-                val exactMatch = runCatching {
-                    client.search(query, globalConfig, nextId = 1, useGlobalWebMirror = true)
-                        .items
-                        .firstOrNull { it.packageName == app.packageName && it.versionCode > 0L }
-                }.getOrNull()
-                if (exactMatch != null) {
-                    trackedApps?.remember(exactMatch.target, StoreRegion.GLOBAL)
-                    globalItem = PublicItem(
-                        itemId = exactMatch.itemId,
-                        packageName = exactMatch.packageName,
-                        name = exactMatch.name,
-                        versionCode = exactMatch.versionCode,
-                        price = exactMatch.price,
-                        officialUrl = "${globalConfig.webStoreHost.trimEnd('/')}/${globalConfig.webRegion}/detail/1/${exactMatch.itemId}",
-                        region = StoreRegion.GLOBAL,
-                        iconUrl = exactMatch.iconUrl,
-                        coverUrl = exactMatch.coverUrl,
-                        summary = exactMatch.summary,
-                        publisher = exactMatch.publisher,
-                        genres = exactMatch.genres,
-                        appVersion = exactMatch.appVersion,
-                        currency = exactMatch.currency,
-                        score = exactMatch.score,
-                        entitlementStatus = null,
-                        offerExists = true,
-                    )
+    private inner class RegionLookup(val config: StoreConfig, val auth: PicoAuth?) {
+        private val failures = AtomicInteger()
+
+        fun lookup(pkg: String): Lookup {
+            if (failures.get() >= 3) return Lookup(null, true)
+            return try {
+                val item = client.itemByPackageFast(pkg, config, auth?.takeIf { it.hasDirectCredentials }, 3_500)
+                failures.set(0)
+                Lookup(item, false)
+            } catch (error: Exception) {
+                if (error is UnlistedItemException || error is UnavailableItemException) {
+                    failures.set(0)
+                    return Lookup(null, false, excluded = error is UnavailableItemException)
                 }
+                val code = (error as? StoreApiException)?.errorCode
+                if (code == null || code == 429) failures.incrementAndGet()
+                Lookup(null, code != 404)
             }
         }
-        val chosen = pickBestStoreItem(
-            installedVersionCode = app.versionCode,
-            preferredRegion = app.preferredRegion ?: activeRegion,
-            cnItem = cnItem,
-            globalItem = globalItem,
-        ) ?: return null
-        return AppUpdateCandidate(
-            installed = app,
-            remote = chosen,
-            hasUpdate = chosen.versionCode > app.versionCode,
-        )
     }
 
     companion object {
@@ -328,6 +265,10 @@ class CrossRegionUpdateChecker(
                 glHasUpdate && !cnHasUpdate -> gl
                 cnHasUpdate && glHasUpdate -> {
                     when {
+                        cn.isOwned && !gl.isOwned && !gl.isFree -> cn
+                        gl.isOwned && !cn.isOwned && !cn.isFree -> gl
+                        cn.isFree && gl.requiresPurchase -> cn
+                        gl.isFree && cn.requiresPurchase -> gl
                         preferredRegion == StoreRegion.CN && cn.versionCode >= gl.versionCode -> cn
                         preferredRegion == StoreRegion.GLOBAL && gl.versionCode >= cn.versionCode -> gl
                         cn.versionCode >= gl.versionCode -> cn

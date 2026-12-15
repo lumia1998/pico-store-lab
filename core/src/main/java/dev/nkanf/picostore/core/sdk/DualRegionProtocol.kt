@@ -162,6 +162,7 @@ object DualRegionProtocol {
         val root = JSONObject(text)
         val code = root.optInt("code", -1)
         if (code != 0) throw StoreApiException("PICO item lookup failed: $code", code)
+        if (root.has("data") && root.isNull("data")) throw UnlistedItemException()
         val data = root.optJSONObject("data") ?: throw StoreApiException("PICO item lookup missing data")
         val itemId = data.opt("item_id")?.toString().orEmpty()
         val packageName = data.optString("package_name")
@@ -171,11 +172,7 @@ object DualRegionProtocol {
         if (expectedItemId != null && itemId != expectedItemId) {
             throw StoreApiException("PICO returned mismatched item ID")
         }
-        if (data.has("booking_status_switch") && data.optInt("booking_status_switch", 2) == 1 ||
-            (data.has("sales_status") && data.optInt("sales_status", 1) != 1)
-        ) {
-            throw StoreApiException("该应用目前处于预约或未发售状态，暂未提供安装包下载")
-        }
+        if (isPreOrderOrNotDownloadable(data)) throw UnavailableItemException()
         val version = data.optLong("version_code", -1L)
         if (version <= 0L) throw StoreApiException("该应用暂未发布可下载版本（版本号为 0）")
 
@@ -388,10 +385,7 @@ object DualRegionProtocol {
             val itemId = item.opt("itemId")?.toString().orEmpty()
             val packageName = item.optString("packageName")
             val version = item.optLong("versionCode", 0L)
-            if (version <= 0L ||
-                (item.has("salesStatus") && item.optInt("salesStatus", 1) != 1) ||
-                (item.has("bookingStatusSwitch") && item.optInt("bookingStatusSwitch", 2) == 1)
-            ) continue
+            if (isPreOrderOrNotDownloadable(item, mirror = true)) continue
             if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
                 !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
                 !seen.add(itemId)
@@ -416,7 +410,7 @@ object DualRegionProtocol {
         }
         val currentPage = root.optInt("page", 1)
         val pageTotal = root.optInt("pageTotal", 1)
-        return SectionPage(results, results.isNotEmpty() && currentPage < pageTotal)
+        return SectionPage(results, currentPage < pageTotal, fromMirror = true)
     }
 
     fun parseWebMirrorCatalog(text: String, config: StoreConfig): List<PublicItem> {
@@ -430,7 +424,7 @@ object DualRegionProtocol {
             val version = item.optLong("versionCode", 0L)
             if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
                 !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
-                version <= 0L
+                isPreOrderOrNotDownloadable(item, mirror = true)
             ) continue
             val score = item.optDouble("score", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
             results += PublicItem(
@@ -479,10 +473,11 @@ object DualRegionProtocol {
         val packageName = data.optString("packageName")
         if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
             !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
-            packageName != expectedTarget.packageName
+            packageName != expectedTarget.packageName || itemId != expectedTarget.itemId
         ) {
             throw StoreApiException("镜像详情返回了不匹配的应用信息")
         }
+        if (isPreOrderOrNotDownloadable(data, mirror = true)) throw UnavailableItemException()
         val version = data.optLong("versionCode", -1L)
         if (version <= 0L) throw StoreApiException("镜像详情缺少有效版本号")
         val screenshots = buildList {
@@ -542,12 +537,13 @@ object DualRegionProtocol {
         )
     }
 
-    fun webMirrorSearchRequest(word: String, config: StoreConfig): RequestSpec {
+    fun webMirrorSearchRequest(word: String, config: StoreConfig, nextId: Int = 1): RequestSpec {
         require(word.isNotBlank() && word.length <= 100) { "search word required" }
         val query = linkedMapOf(
             "region" to config.region.wireName,
             "device" to config.deviceName,
             "q" to word.trim(),
+            "nextId" to nextId.toString(),
             "lang" to config.language,
         ).entries.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
         return RequestSpec(
@@ -560,13 +556,16 @@ object DualRegionProtocol {
         )
     }
 
-    private fun isPreOrderOrNotDownloadable(item: JSONObject): Boolean {
-        val versionCode = item.optLong("version_code", -1L)
-        if (item.has("version_code") && versionCode <= 0L) return true
-        if (item.has("sales_status") && item.optInt("sales_status", 1) != 1) return true
-        if (item.has("booking_status_switch") && item.optInt("booking_status_switch", 2) == 1) return true
-        if (item.has("is_offer_exist") && !item.optBoolean("is_offer_exist", true)) return true
-        return false
+    private fun isPreOrderOrNotDownloadable(item: JSONObject, mirror: Boolean = false): Boolean {
+        val versionKey = if (mirror) "versionCode" else "version_code"
+        if (item.optLong(versionKey, 0L) <= 0L) return true
+        val price = item.optString("price").trim().toBigDecimalOrNull() ?: return true
+        if (price.signum() < 0) return true
+        return listOf("sales_status", "salesStatus").any { item.has(it) && item.optInt(it, -1) != 1 } ||
+            listOf("booking_status_switch", "bookingStatusSwitch").any { item.optInt(it, 2) == 1 } ||
+            listOf("is_offer_exist", "offerExists").any {
+                item.has(it) && item.optString(it).lowercase() !in setOf("1", "true")
+            }
     }
 
     fun parseWebMirrorSearchResults(text: String, region: StoreRegion): SearchPage {
@@ -578,11 +577,7 @@ object DualRegionProtocol {
             val item = rawItems.optJSONObject(i) ?: continue
             val itemId = item.opt("itemId")?.toString().orEmpty()
             val packageName = item.optString("packageName")
-            val versionCode = item.optLong("versionCode", 0L)
-            if (versionCode <= 0L ||
-                (item.has("salesStatus") && item.optInt("salesStatus", 1) != 1) ||
-                (item.has("bookingStatusSwitch") && item.optInt("bookingStatusSwitch", 2) == 1)
-            ) continue
+            if (isPreOrderOrNotDownloadable(item, mirror = true)) continue
             if (!StoreTarget.ITEM_ID_REGEX.matches(itemId) ||
                 !StoreTarget.PACKAGE_REGEX.matches(packageName) ||
                 !seen.add(itemId)
@@ -608,7 +603,7 @@ object DualRegionProtocol {
             )
         }
         val nextId = root.optInt("nextId", -1).takeIf { !root.isNull("nextId") && it > 0 }
-        return SearchPage(results, nextId)
+        return SearchPage(results, nextId, fromMirror = true)
     }
 
     fun parseSearchResults(text: String, region: StoreRegion): SearchPage {
@@ -726,7 +721,7 @@ object DualRegionProtocol {
                 region = region,
             )
         }
-        return SectionPage(items, data.optBoolean("has_more", false) && items.isNotEmpty())
+        return SectionPage(items, data.optBoolean("has_more", false))
     }
 
     fun freeAcquisitionRequest(auth: PicoAuth, item: PublicItem, config: StoreConfig): RequestSpec {

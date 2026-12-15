@@ -1,5 +1,7 @@
 package dev.nkanf.picostore.core.data
 
+import dev.nkanf.picostore.core.sdk.readBounded
+
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -338,7 +340,7 @@ class AppSelfUpdater(
             conn.setRequestProperty("User-Agent", USER_AGENT)
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            return conn.inputStream.use { it.readBounded(2 * 1024 * 1024).toString(Charsets.UTF_8) }
         } finally {
             conn.disconnect()
         }

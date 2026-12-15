@@ -5,6 +5,9 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.SocketTimeoutException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 data class StoreResponse(
     val status: Int,
@@ -56,9 +59,7 @@ object HttpStoreTransport : StoreTransport {
                         if (status < 500 && status != 429) throw StoreApiException("PICO HTTP $status", status)
                         throw IOException("PICO HTTP $status")
                     }
-                    val stream = runCatching { connection.inputStream }.getOrNull()
-                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    require(body.length <= 8 * 1024 * 1024) { "PICO response too large" }
+                    val body = connection.inputStream.use { it.readBounded(8 * 1024 * 1024).toString(Charsets.UTF_8) }
                     return StoreResponse(
                         status = status,
                         body = body,
@@ -79,7 +80,27 @@ object HttpStoreTransport : StoreTransport {
 
 class DualRegionClient(
     private val transport: StoreTransport = HttpStoreTransport,
+    private val nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) {
+    private var detailTimeouts = 0
+    @Volatile private var preferMirrorUntil = Long.MIN_VALUE
+
+    @Synchronized
+    private fun recordDetailResult(timeout: Boolean) {
+        if (!timeout) {
+            detailTimeouts = 0
+            preferMirrorUntil = Long.MIN_VALUE
+        } else if (++detailTimeouts >= 2) {
+            preferMirrorUntil = nowMs() + 30_000L
+        }
+    }
+
+    internal fun mirrorSearch(word: String, config: StoreConfig, nextId: Int = 1, timeoutMs: Int = 6_000): SearchPage {
+        val req = DualRegionProtocol.webMirrorSearchRequest(word, config, nextId).copy(timeoutMs = timeoutMs)
+        val page = DualRegionProtocol.parseWebMirrorSearchResults(transport.execute(req, 1).body, config.region)
+        return page.copy(nextId = page.nextId?.takeIf { it > nextId }, fromMirror = true)
+    }
+
     fun search(
         word: String,
         config: StoreConfig,
@@ -87,30 +108,35 @@ class DualRegionClient(
         size: Int = 20,
         auth: PicoAuth? = null,
         useGlobalWebMirror: Boolean = true,
+        continueMirror: Boolean = false,
+        mirrorNextId: Int? = null,
     ): SearchPage {
-        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror && nextId == 1) {
-            val mirrored = runCatching {
-                val resp = transport.execute(DualRegionProtocol.webMirrorSearchRequest(word, config).copy(timeoutMs = 8_000), 1)
-                DualRegionProtocol.parseWebMirrorSearchResults(resp.body, config.region)
-            }.getOrNull()
-            if (mirrored != null) {
-                return mirrored
-            }
+        val global = config.region == StoreRegion.GLOBAL
+        if (continueMirror && (!global || useGlobalWebMirror)) return mirrorSearch(word, config, nextId)
+        // A geographically filtered official page can be full but omit the exact match.
+        val parallel = global && useGlobalWebMirror && (nextId == 1 || mirrorNextId != null)
+        val extra = if (parallel) CompletableFuture.supplyAsync {
+            runCatching { mirrorSearch(word, config, mirrorNextId ?: 1, timeoutMs = 3_500) }
+        } else null
+        val account = auth?.takeIf { it.hasDirectCredentials }
+        val result = runCatching {
+            val req = DualRegionProtocol.searchRequest(word, config, nextId, size, account)
+            val page = DualRegionProtocol.parseSearchResults(
+                transport.execute(req.copy(timeoutMs = if (parallel) 3_500 else 5_000), 1).body, config.region,
+            )
+            page.copy(nextId = page.nextId?.takeIf { it > nextId })
         }
-        val usableAuth = auth?.takeIf { it.hasDirectCredentials }
-        if (usableAuth != null) {
-            val authed = runCatching {
-                DualRegionProtocol.parseSearchResults(
-                    transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size, usableAuth), 2).body,
-                    config.region,
-                )
-            }.getOrNull()
-            if (authed != null) return authed
+        val official = result.getOrNull()
+        if (nextId == 1 && !global &&
+            (official == null || (official.items.isEmpty() && official.nextId == null))) {
+            runCatching { mirrorSearch(word, config) }.getOrNull()?.let { return it }
         }
-        return DualRegionProtocol.parseSearchResults(
-            transport.execute(DualRegionProtocol.searchRequest(word, config, nextId, size, auth = null), 3).body,
-            config.region,
-        )
+        val mirror = extra?.get()?.getOrNull() ?: return result.getOrThrow()
+        if (official == null) return mirror
+        val items = (official.items + mirror.items).distinctBy { it.itemId }.distinctBy { it.packageName }
+            .sortedByDescending { it.name.trim().equals(word.trim(), ignoreCase = true) }
+        if (official.nextId == null) return mirror.copy(items = items)
+        return official.copy(items = items, mirrorNextId = mirror.nextId)
     }
 
     fun sectionPage(
@@ -124,14 +150,14 @@ class DualRegionClient(
         if (usableAuth != null) {
             val authed = runCatching {
                 DualRegionProtocol.parseSectionPage(
-                    transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, usableAuth), 2).body,
+                    transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, usableAuth).copy(timeoutMs = 5_000), 1).body,
                     config.region,
                 )
             }.getOrNull()
             if (authed != null) return authed
         }
         return DualRegionProtocol.parseSectionPage(
-            transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, auth = null), 3).body,
+            transport.execute(DualRegionProtocol.sectionRequest(sectionId, config, page, size, auth = null).copy(timeoutMs = 5_000), 1).body,
             config.region,
         )
     }
@@ -142,7 +168,13 @@ class DualRegionClient(
         size: Int = 36,
         auth: PicoAuth? = null,
         useGlobalWebMirror: Boolean = true,
+        continueMirror: Boolean = false,
     ): SectionPage {
+        fun mirror(): SectionPage {
+            val resp = transport.execute(DualRegionProtocol.webMirrorCatalogPageRequest(config, page, size), 1)
+            return DualRegionProtocol.parseWebMirrorCatalogPage(resp.body, config.region)
+        }
+        if (continueMirror) return mirror()
         val merged = linkedMapOf<String, StoreAppSummary>()
         var hasMore = false
         var directError: Throwable? = null
@@ -155,17 +187,11 @@ class DualRegionClient(
                 if (directError == null) directError = err
             }
         }
-        if (merged.isNotEmpty()) {
+        if (merged.isNotEmpty() || hasMore) {
             return SectionPage(merged.values.toList(), hasMore)
         }
-        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror) {
-            val mirrored = runCatching {
-                val resp = transport.execute(DualRegionProtocol.webMirrorCatalogPageRequest(config, page, size), 1)
-                DualRegionProtocol.parseWebMirrorCatalogPage(resp.body, config.region)
-            }.getOrNull()
-            if (mirrored != null && mirrored.items.isNotEmpty()) {
-                return mirrored
-            }
+        if (page == 1 && (config.region == StoreRegion.CN || useGlobalWebMirror)) {
+            runCatching { mirror() }.getOrNull()?.let { return it }
         }
         if (directError != null) throw directError
         return SectionPage(emptyList(), false)
@@ -201,37 +227,24 @@ class DualRegionClient(
         auth: PicoAuth? = null,
         useGlobalWebMirror: Boolean = true,
     ): PublicItem {
-        val usableAuth = auth?.takeIf { it.hasDirectCredentials }
-        if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror) {
-            if (usableAuth != null) {
-                val direct = runCatching {
-                    DualRegionProtocol.parseItemByPackage(
-                        transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, usableAuth), 2).body,
-                        expectedPackageName = target.packageName,
-                        config = config,
-                        expectedItemId = target.itemId,
-                    )
-                }.getOrNull()
-                if (direct != null) return direct
-                val mirrored = runCatching {
-                    val resp = transport.execute(DualRegionProtocol.webMirrorItemRequest(target, config), 1)
-                    DualRegionProtocol.parseWebMirrorItem(resp.body, config, target)
-                }.getOrNull()
-                if (mirrored != null) return mirrored
-            } else {
-                val mirrored = runCatching {
-                    val resp = transport.execute(DualRegionProtocol.webMirrorItemRequest(target, config), 1)
-                    DualRegionProtocol.parseWebMirrorItem(resp.body, config, target)
-                }.getOrNull()
-                if (mirrored != null) return mirrored
-            }
+        val account = auth?.takeIf { it.hasDirectCredentials }
+        val req = DualRegionProtocol.itemByPackageRequest(target.packageName, config, account)
+        val global = config.region == StoreRegion.GLOBAL
+        fun mirrorDetail(): PublicItem {
+            val fallback = DualRegionProtocol.webMirrorItemRequest(target, config).copy(timeoutMs = 6_000)
+            return DualRegionProtocol.parseWebMirrorItem(transport.execute(fallback, 1).body, config, target)
         }
-        return DualRegionProtocol.parseItemByPackage(
-            transport.execute(DualRegionProtocol.itemByPackageRequest(target.packageName, config, usableAuth), 3).body,
-            expectedPackageName = target.packageName,
-            config = config,
-            expectedItemId = target.itemId,
-        )
+        val mirrorFirst = global && useGlobalWebMirror && nowMs() < preferMirrorUntil
+        if (mirrorFirst) runCatching { mirrorDetail() }.getOrNull()?.let { return it }
+        try {
+            val response = transport.execute(req.copy(timeoutMs = if (global && useGlobalWebMirror) 2_500 else 5_000), 1)
+            if (global) recordDetailResult(false)
+            return DualRegionProtocol.parseItemByPackage(response.body, target.packageName, config, target.itemId)
+        } catch (e: Exception) {
+            if (global) recordDetailResult(e is SocketTimeoutException || e.cause is SocketTimeoutException)
+            if (e is UnavailableItemException || mirrorFirst || (global && !useGlobalWebMirror)) throw e
+            return mirrorDetail()
+        }
     }
 
     fun acquireFree(item: PublicItem, auth: PicoAuth, config: StoreConfig): String =
@@ -273,7 +286,7 @@ class DualRegionClient(
         }
     }
 
-    private fun tryDownloadInfoWithFallback(
+    internal fun tryDownloadInfoWithFallback(
         target: StoreTarget,
         auth: PicoAuth,
         config: StoreConfig,
@@ -294,7 +307,8 @@ class DualRegionClient(
     ): PublicItem? {
         var resolved: PublicItem? = null
         for (cfg in candidateConfigsForDownload(config)) {
-            val candidate = runCatching { item(target, cfg, auth, useGlobalWebMirror) }.getOrNull()
+            val candidate = runCatching { item(target, cfg, auth, useGlobalWebMirror) }
+                .onFailure { if (it is UnavailableItemException) throw it }.getOrNull()
             if (candidate != null) {
                 resolved = candidate
                 if (candidate.offerExists != false) return candidate
@@ -371,7 +385,7 @@ class DualRegionClient(
 
     fun downloadInfo(target: StoreTarget, auth: PicoAuth, config: StoreConfig): DownloadInfo =
         DualRegionProtocol.parseDownloadInfo(
-            transport.execute(DualRegionProtocol.downloadInfoRequest(auth, target, config), 3).body,
+            transport.execute(DualRegionProtocol.downloadInfoRequest(auth, target, config).copy(timeoutMs = 6_000), 1).body,
             target,
         )
 
@@ -416,7 +430,8 @@ class DualRegionClient(
                 if (current.offerExists == false) {
                     primaryError = StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
                 } else if (!current.isFree) {
-                    primaryError = StoreApiException("该应用为付费应用且尚未入库，请先在官方网页商店购买后再下载")
+                    if (current.requiresPurchase) throw PurchaseRequiredException(current)
+                    primaryError = StoreApiException("未能确认购买状态，请在对应商店核对")
                 } else {
                     val acquisitionError = acquireFreeWithFallbacks(current, auth, config)
                     repeat(3) { attempt ->
@@ -424,9 +439,7 @@ class DualRegionClient(
                         if (info != null) return info
                         if (attempt < 2) Thread.sleep(450)
                     }
-                    primaryError = acquisitionError ?: runCatching {
-                        downloadInfo(target, auth, candidateConfigsForDownload(config).last())
-                    }.exceptionOrNull()
+                    primaryError = acquisitionError ?: StoreApiException("暂时无法获取下载地址")
                 }
             } else {
                 primaryError = StoreApiException("无法获取应用权益信息，请稍后重试")

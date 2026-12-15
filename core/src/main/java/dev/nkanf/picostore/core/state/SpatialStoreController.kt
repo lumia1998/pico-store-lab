@@ -1,6 +1,10 @@
 package dev.nkanf.picostore.core.state
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +13,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nkanf.picostore.core.data.AppSelfUpdater
+import dev.nkanf.picostore.core.data.ApkDownloadException
+import dev.nkanf.picostore.core.data.downloadWithRecovery
+import dev.nkanf.picostore.core.sdk.asPublicItem
+import dev.nkanf.picostore.core.sdk.PurchaseRequiredException
+import dev.nkanf.picostore.core.sdk.StoreApiException
+import dev.nkanf.picostore.core.sdk.UnavailableItemException
 import dev.nkanf.picostore.core.data.AppUpdateCandidate
 import dev.nkanf.picostore.core.data.CrossRegionUpdateChecker
 import dev.nkanf.picostore.core.data.DualAccountStore
@@ -39,6 +49,7 @@ import dev.nkanf.picostore.core.sdk.StoreConfig
 import dev.nkanf.picostore.core.sdk.StoreRegion
 import dev.nkanf.picostore.core.sdk.StoreTarget
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -50,9 +61,12 @@ class SpatialStoreController(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val catalogWorker = Executors.newSingleThreadExecutor()
+    private val ownershipWorker = Executors.newSingleThreadExecutor()
     private val authWorker = Executors.newSingleThreadExecutor()
     private val downloadWorker = Executors.newSingleThreadExecutor()
     private val updateWorker = Executors.newSingleThreadExecutor()
+    private val scanWorker = Executors.newSingleThreadExecutor()
+    private val packageWorker = Executors.newSingleThreadExecutor()
 
     private val prefs = appContext.getSharedPreferences(edition.prefsName, Context.MODE_PRIVATE)
     private val client = DualRegionClient()
@@ -74,7 +88,8 @@ class SpatialStoreController(
     val appEditionLabel: String = edition.editionLabel
 
     @Volatile
-    private var lastDownloadedForInstall: Triple<String, String, File>? = null
+    private var lastDownloadedForInstall: PendingConflictInstall? = null
+    @Volatile private var downloadId = 0L
     @Volatile
     private var pendingCfRetryItem: PublicItem? = null
     @Volatile
@@ -84,13 +99,12 @@ class SpatialStoreController(
         context = appContext,
         onInstalled = { pkg ->
             postMain {
-                downloadTask = null
-                if (pendingConflictInstall?.packageName == pkg) {
-                    pendingConflictInstall = null
-                }
+                if (downloadTask?.packageName == pkg) downloadTask = null
+                val recent = lastDownloadedForInstall?.takeIf { it.packageName == pkg }
+                if (recent != null) recordInstalled(recent)
+                if (pendingConflictInstall?.packageName == pkg) dismissConflictInstallDialog()
                 reconcileInstalledState(changedPackage = pkg)
-                refreshCacheSize()
-                showBanner("安装成功：$pkg（已同步最新本地版本状态）", isError = false)
+                showBanner("${recent?.appName ?: pkg} 安装成功")
             }
         },
         onStatus = { text, isErr ->
@@ -100,16 +114,17 @@ class SpatialStoreController(
             }
         },
         onConflict = { pkg, statusMsg ->
-            postMain {
-                downloadTask = null
-                val recent = lastDownloadedForInstall
-                if (recent != null && recent.first == pkg && recent.third.isFile) {
-                    pendingConflictInstall = PendingConflictInstall(
-                        appName = recent.second,
-                        packageName = pkg,
-                        apkFile = recent.third,
-                        detailMessage = statusMsg,
-                    )
+            val recent = lastDownloadedForInstall
+            if (recent != null && recent.packageName == pkg) {
+                downloadWorker.execute {
+                    if (hasConflict(recent)) {
+                        postMain {
+                            if (lastDownloadedForInstall == recent && downloadTask == null) {
+                                pendingConflictInstall = recent.copy(detailMessage = statusMsg)
+                                prefs.edit().putBoolean("conflict", true).apply()
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -191,6 +206,22 @@ class SpatialStoreController(
         private set
     var unmatchedInstalledApps by mutableStateOf<List<InstalledAppInfo>>(emptyList())
         private set
+    var incompleteApps by mutableStateOf<List<InstalledAppInfo>>(emptyList())
+        private set
+    private var scanRevision = 0
+    private var scanJob: Future<*>? = null
+    private var lastScanAt = 0L
+    private var matches = emptyMap<String, AppUpdateCandidate>()
+    private var unmatched = emptySet<String>()
+    private var incomplete = emptySet<String>()
+    private val changedDuringScan = mutableSetOf<String>()
+    private val packageEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            if (pkg != appContext.packageName) reconcileInstalledState(pkg)
+        }
+    }
     var checkingUpdates by mutableStateOf(false)
         private set
     var updateScanProgress by mutableStateOf<Pair<Int, Int>?>(null)
@@ -227,12 +258,28 @@ class SpatialStoreController(
         private set
 
     // Cache per (region, device) to make region switching instantaneous
-    private val regionCatalogCache = mutableMapOf<Pair<StoreRegion, PicoDevice>, Pair<List<StoreAppSummary>, Boolean>>()
-    private val seedGlobalCatalog: List<StoreAppSummary> = CatalogSeedLoader.loadGlobalSeeds(appContext)
+    private data class CatalogBatch(
+        val items: List<StoreAppSummary>, val page: Int, val next: Int?, val mirror: Boolean,
+        val mirrorNextId: Int? = null,
+        val time: Long = android.os.SystemClock.elapsedRealtime(),
+    )
+    private val regionCatalogCache = mutableMapOf<Pair<StoreRegion, PicoDevice>, CatalogBatch>()
+    private var usingMirrorPage = false
+    private var mirrorSearchNextId: Int? = null
+    private var catalogRequest = 0L
+    private var detailRequest = 0L
+    private val knownPackages by lazy { CatalogSeedLoader.knownPackages(appContext) }
 
     init {
         restoreSessions()
         restoreFavorites()
+        restoreInstall()
+        ContextCompat.registerReceiver(appContext, packageEvents, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         refreshInstalledSnapshot()
         refreshCacheSize()
         loadActiveRegionCatalog(forceRefresh = false)
@@ -246,13 +293,16 @@ class SpatialStoreController(
         }
     }
 
-    fun clearAppCaches() {
-        if (downloadTask?.isActive == true) {
-            showBanner("当前正在下载中，请等下载完成或取消后再清理缓存", isError = false)
+    val canClearCaches: Boolean get() = downloadTask == null && pendingConflictInstall == null
+
+    fun clearAppCaches(apksOnly: Boolean = false) {
+        if (!canClearCaches) {
+            showBanner("请在安装任务结束后清理")
             return
         }
-        updateWorker.execute {
-            val freed = installer.clearCache() + selfUpdater.clearCache() + imageLoader.clearDiskCache()
+        downloadWorker.execute {
+            if (!canClearCaches) return@execute
+            val freed = installer.clearCache() + selfUpdater.clearCache() + if (apksOnly) 0L else imageLoader.clearDiskCache()
             val remaining = installer.cacheSizeBytes() + selfUpdater.cacheSizeBytes() + imageLoader.diskCacheSizeBytes()
             postMain {
                 cacheSizeBytes = remaining
@@ -266,6 +316,8 @@ class SpatialStoreController(
     }
 
     fun cancelActiveDownload() {
+        if (downloadTask?.cancellable != true) return
+        downloadId++
         val future = activeDownloadFuture
         activeDownloadFuture = null
         future?.cancel(true)
@@ -296,11 +348,11 @@ class SpatialStoreController(
     fun navigateTo(destination: NavDestination) {
         activeDestination = destination
         if (destination != NavDestination.DISCOVER) {
-            selectedDetail = null
+            closeDetail()
         }
         if (destination == NavDestination.UPDATES) {
             refreshCacheSize()
-            if (!hasScannedUpdates && !checkingUpdates) {
+            if ((!hasScannedUpdates || android.os.SystemClock.elapsedRealtime() - lastScanAt > 300_000) && !checkingUpdates) {
                 scanLocalAndCheckUpdates()
             }
         }
@@ -309,8 +361,9 @@ class SpatialStoreController(
     fun switchRegion(region: StoreRegion) {
         if (activeRegion == region) return
         activeRegion = region
+        closeDetail()
+        invalidateUpdates()
         prefs.edit().putString("region", region.wireName).apply()
-        selectedDetail = null
         submittedSearch = ""
         searchQuery = ""
         searchNextId = null
@@ -320,8 +373,9 @@ class SpatialStoreController(
     fun selectDevice(device: PicoDevice) {
         if (activeDevice == device) return
         activeDevice = device
+        closeDetail()
+        invalidateUpdates()
         prefs.edit().putString("device", device.code).apply()
-        selectedDetail = null
         if (submittedSearch.isNotBlank()) {
             submitSearch(submittedSearch)
         } else {
@@ -331,15 +385,16 @@ class SpatialStoreController(
 
     fun toggleGlobalSearchMirror() {
         useGlobalSearchMirror = !useGlobalSearchMirror
+        invalidateUpdates()
         prefs.edit().putBoolean("use_global_search_mirror", useGlobalSearchMirror).apply()
         val label = if (useGlobalSearchMirror) {
-            "已开启全球镜像加速（大陆直连也可搜全海外应用并打开详情页，APK 仍直连官方 CDN）"
+            "全球区搜索将同时查询官方商店和镜像"
         } else {
             "已切换为全球直连模式（依赖当前网络/账号地区）"
         }
         showBanner(label, isError = false)
-        if (activeRegion == StoreRegion.GLOBAL && submittedSearch.isNotBlank()) {
-            submitSearch(submittedSearch)
+        if (activeRegion == StoreRegion.GLOBAL) {
+            if (submittedSearch.isNotBlank()) submitSearch(submittedSearch) else loadActiveRegionCatalog(true)
         }
     }
 
@@ -404,12 +459,13 @@ class SpatialStoreController(
             showInstallPermissionDialog = true
             return
         }
-        if (downloadTask?.isActive == true) {
+        if (downloadTask != null || pendingConflictInstall != null) {
             showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
             return
         }
         showSelfUpdateDialog = false
         val mode = selfUpdateMirrorMode
+        val id = ++downloadId
         downloadTask = DownloadTaskState(
             appName = "$appEditionLabel v${release.versionName}",
             packageName = appContext.packageName,
@@ -428,6 +484,7 @@ class SpatialStoreController(
                     val pct = targetTotal?.takeIf { it > 0L }?.let { ((received * 100L) / it).toInt().coerceIn(0, 100) }
                     DownloadKeepAliveService.updateProgress(appContext, "正在更新 $appEditionLabel", "通过 $mirrorLabel 下载中...", pct)
                     postMain {
+                        if (downloadId != id) return@postMain
                         downloadTask = downloadTask?.copy(
                             phaseLabel = "正在通过 $mirrorLabel 下载并校验 SHA-256...",
                             receivedBytes = received,
@@ -437,17 +494,23 @@ class SpatialStoreController(
                     }
                 }
                 val finalSize = apkFile.length().takeIf { it > 0L } ?: release.sizeBytes
+                if (downloadId != id || Thread.currentThread().isInterrupted) return@submit
                 postMain {
+                    if (downloadId != id) return@postMain
                     downloadTask = downloadTask?.copy(
+                        cancellable = false,
                         phaseLabel = "校验通过，正在调起系统安装器升级客户端...",
                         receivedBytes = finalSize,
                         totalBytes = finalSize,
                         speedBytesPerSec = 0L,
                     )
                 }
-                installer.installApk(apkFile, appContext.packageName, requireMatchingSelfSignature = true)
+                prefs.edit().putString("self_install_version", release.versionName).commit()
+                installer.installApk(apkFile, appContext.packageName, requireMatchingSelfSignature = true,
+                    expectedVersion = release.versionCode.toLong().takeIf { it > 0L })
             } catch (error: Exception) {
                 postMain {
+                    if (downloadId != id) return@postMain
                     downloadTask = null
                     refreshCacheSize()
                     if (error.message != "已取消下载更新") {
@@ -456,7 +519,7 @@ class SpatialStoreController(
                 }
             } finally {
                 DownloadKeepAliveService.stop(appContext)
-                activeDownloadFuture = null
+                postMain { if (downloadId == id) activeDownloadFuture = null }
             }
         }
     }
@@ -516,148 +579,98 @@ class SpatialStoreController(
     }
 
     fun loadActiveRegionCatalog(forceRefresh: Boolean = false) {
-        val region = activeRegion
-        val device = activeDevice
-        val cacheKey = region to device
-        if (!forceRefresh) {
-            regionCatalogCache[cacheKey]?.let { (cached, hasMore) ->
-                catalogApps = cached
-                catalogHasMore = hasMore
-                catalogPage = 1
-                catalogError = null
-                catalogLoading = false
-                return
-            }
-        }
-        val seeds = seedsFor(region, device)
-        if (catalogApps.isEmpty() || catalogApps.firstOrNull()?.region != region) {
-            catalogApps = seeds
-        }
-        catalogLoading = true
-        catalogError = null
-        catalogPage = 1
-        searchNextId = null
-        val auth = accountFor(region)?.auth
-        val useMirror = useGlobalSearchMirror
-        catalogWorker.execute {
-            val result = runCatching {
-                client.browseCatalog(
-                    StoreConfig.forRegion(region, device),
-                    page = 1,
-                    size = 36,
-                    auth = auth,
-                    useGlobalWebMirror = useMirror,
-                )
-            }
-            postMain {
-                if (activeRegion != region || activeDevice != device) return@postMain
-                catalogLoading = false
-                result.onSuccess { page ->
-                    val merged = if (page.items.isNotEmpty()) page.items else seeds
-                    regionCatalogCache[cacheKey] = merged to page.hasMore
-                    catalogApps = merged
-                    catalogHasMore = page.hasMore
-                    catalogRevision++
-                    catalogError = null
-                    refreshInstalledSnapshot()
-                }.onFailure { err ->
-                    catalogError = err.message ?: "商店列表加载失败"
-                    if (catalogApps.isEmpty()) catalogApps = seeds
-                }
-            }
-        }
+        submittedSearch = ""
+        loadCatalog(reset = true, useCache = !forceRefresh)
     }
 
     fun loadMoreCatalog() {
-        if (catalogLoading || !catalogHasMore) return
-        val region = activeRegion
-        val device = activeDevice
-        val nextPage = catalogPage + 1
-        val query = submittedSearch
-        val nextCursor = searchNextId
-        val auth = accountFor(region)?.auth
-        val useMirror = useGlobalSearchMirror
-        if (query.isNotBlank() && nextCursor == null) {
-            catalogHasMore = false
-            return
-        }
-        catalogLoading = true
-        catalogWorker.execute {
-            val result = runCatching {
-                val cfg = StoreConfig.forRegion(region, device)
-                if (query.isBlank()) {
-                    val page = client.browseCatalog(cfg, page = nextPage, size = 36, auth = auth, useGlobalWebMirror = useMirror)
-                    Triple(page.items, page.hasMore, null as Int?)
-                } else {
-                    val page = client.search(
-                        word = query,
-                        config = cfg,
-                        nextId = nextCursor ?: nextPage,
-                        auth = auth,
-                        useGlobalWebMirror = useMirror,
-                    )
-                    Triple(page.items, page.nextId != null, page.nextId)
-                }
-            }
-            postMain {
-                if (activeRegion != region || activeDevice != device || submittedSearch != query) return@postMain
-                catalogLoading = false
-                result.onSuccess { (items, hasMore, nextIdVal) ->
-                    catalogApps = mergeUnique(catalogApps, items)
-                    catalogPage = nextPage
-                    searchNextId = nextIdVal
-                    catalogHasMore = hasMore
-                }.onFailure { err ->
-                    showBanner(err.message ?: "加载更多失败", isError = true)
-                }
-            }
-        }
+        if (!catalogLoading && catalogHasMore) loadCatalog(reset = false)
     }
 
     fun submitSearch(rawQuery: String) {
-        val trimmed = rawQuery.trim()
-        searchQuery = trimmed
-        submittedSearch = trimmed
-        selectedDetail = null
-        searchNextId = null
-        if (trimmed.isEmpty()) {
-            loadActiveRegionCatalog(forceRefresh = false)
-            return
-        }
+        searchQuery = rawQuery.trim()
+        submittedSearch = searchQuery
+        closeDetail()
+        loadCatalog(reset = true, useCache = searchQuery.isEmpty())
+    }
+
+    private fun loadCatalog(reset: Boolean, useCache: Boolean = false) {
+        val request = ++catalogRequest
         val region = activeRegion
-        val device = activeDevice
+        val key = region to activeDevice
+        val cfg = currentConfig()
         val auth = accountFor(region)?.auth
+        val query = submittedSearch
         val useMirror = useGlobalSearchMirror
-        catalogLoading = true
+        val start = if (reset) 1 else searchNextId ?: return
+        val fromMirror = !reset && usingMirrorPage
+        val extraCursor = if (reset) null else mirrorSearchNextId
+        fun display(batch: CatalogBatch) {
+            catalogApps = when {
+                reset -> batch.items
+                query.isBlank() -> mergeUnique(catalogApps, batch.items)
+                else -> mergeUnique(catalogApps, batch.items).distinctBy { it.packageName }
+            }
+            catalogPage = batch.page
+            searchNextId = batch.next
+            catalogHasMore = batch.next != null
+            usingMirrorPage = batch.mirror
+            mirrorSearchNextId = batch.mirrorNextId
+            if (reset) catalogRevision++
+        }
         catalogError = null
+        if (reset) {
+            val cached = regionCatalogCache[key]?.takeIf { query.isEmpty() }
+            if (cached != null) {
+                display(cached)
+                if (useCache && android.os.SystemClock.elapsedRealtime() - cached.time < 300_000) {
+                    catalogLoading = false
+                    return
+                }
+            } else {
+                catalogApps = emptyList()
+                catalogHasMore = false
+            }
+        }
+        catalogLoading = true
         catalogWorker.execute {
             val result = runCatching {
-                client.search(
-                    word = trimmed,
-                    config = StoreConfig.forRegion(region, device),
-                    nextId = 1,
-                    auth = auth,
-                    useGlobalWebMirror = useMirror,
-                )
+                var cursor = start
+                var mirror = fromMirror
+                var extra = extraCursor
+                var skipped = 0
+                var batch: CatalogBatch
+                do {
+                    batch = if (query.isBlank()) {
+                        val page = client.browseCatalog(cfg, cursor, 36, auth, useMirror, mirror)
+                        CatalogBatch(page.items, cursor, (cursor + 1).takeIf { page.hasMore && cursor < 100 }, page.fromMirror)
+                    } else {
+                        val page = client.search(query, cfg, cursor, auth = auth, useGlobalWebMirror = useMirror,
+                            continueMirror = mirror, mirrorNextId = extra)
+                        CatalogBatch(page.items, cursor, page.nextId, page.fromMirror, page.mirrorNextId)
+                    }
+                    cursor = batch.next ?: break
+                    mirror = batch.mirror
+                    extra = batch.mirrorNextId
+                } while (batch.items.isEmpty() && ++skipped < 4)
+                batch
             }
             postMain {
-                if (activeRegion != region || activeDevice != device) return@postMain
+                if (request != catalogRequest) return@postMain
                 catalogLoading = false
-                result.onSuccess { page ->
-                    catalogApps = page.items
-                    catalogPage = 1
-                    searchNextId = page.nextId
-                    catalogHasMore = page.nextId != null
-                    catalogRevision++
-                    catalogError = null
-                }.onFailure { err ->
-                    catalogError = err.message ?: "搜索失败"
+                result.onSuccess {
+                    if (reset && query.isEmpty()) regionCatalogCache[key] = it
+                    display(it)
+                }.onFailure {
+                    catalogError = it.message ?: "商店加载失败"
+                    if (catalogApps.isNotEmpty()) showBanner("刷新失败，已保留上次结果", true)
                 }
             }
         }
     }
 
     fun openDetail(target: StoreTarget, region: StoreRegion = activeRegion) {
+        val request = ++detailRequest
         activeDestination = NavDestination.DISCOVER
         detailLoading = true
         selectedDetailInstalled = scanner.readInstalled(target.packageName)
@@ -667,19 +680,24 @@ class SpatialStoreController(
         catalogWorker.execute {
             val result = runCatching {
                 val cfg = StoreConfig.forRegion(region, device)
-                val loaded = client.item(target, cfg, auth, useGlobalWebMirror = useMirror)
-                if (loaded.entitlementStatus == null && auth != null && auth.hasDirectCredentials) {
-                    val owned = runCatching { client.downloadInfo(target, auth, cfg) }.isSuccess
-                    loaded.copy(entitlementStatus = if (owned) 1 else 2)
-                } else {
-                    loaded
-                }
+                client.item(target, cfg, auth, useGlobalWebMirror = useMirror)
             }
             postMain {
+                if (request != detailRequest) return@postMain
                 detailLoading = false
                 result.onSuccess { detail ->
                     selectedDetail = detail
                     selectedDetailInstalled = scanner.readInstalled(detail.packageName)
+                    if (detail.entitlementStatus == null && auth != null && auth.hasDirectCredentials) {
+                        ownershipWorker.execute {
+                            val owned = runCatching { client.downloadInfo(target, auth, StoreConfig.forRegion(region, device)) }.isSuccess
+                            if (owned) postMain {
+                                if (request == detailRequest && accountFor(region)?.auth == auth && selectedDetail == detail) {
+                                    selectedDetail = detail.copy(entitlementStatus = 1)
+                                }
+                            }
+                        }
+                    }
                 }.onFailure { err ->
                     showBanner("加载应用详情失败：${err.message ?: "网络异常"}", isError = true)
                 }
@@ -695,6 +713,8 @@ class SpatialStoreController(
     }
 
     fun closeDetail() {
+        detailRequest++
+        detailLoading = false
         selectedDetail = null
     }
 
@@ -777,6 +797,7 @@ class SpatialStoreController(
                 authBusy = false
                 result.onSuccess { account ->
                     globalAccount = account
+                    invalidateUpdates()
                     globalCodeSent = false
                     globalEmailTicket = null
                     globalRiskControlHint = null
@@ -817,6 +838,7 @@ class SpatialStoreController(
                 authBusy = false
                 result.onSuccess { account ->
                     globalAccount = account
+                    invalidateUpdates()
                     globalCodeSent = false
                     globalEmailTicket = null
                     globalRiskControlHint = null
@@ -880,6 +902,7 @@ class SpatialStoreController(
                 authBusy = false
                 result.onSuccess { account ->
                     cnAccount = account
+                    invalidateUpdates()
                     cnSmsTicket = null
                     loginDialogRegion = null
                     showBanner("国区账号已登录：${account.displayLabel}", isError = false)
@@ -920,10 +943,12 @@ class SpatialStoreController(
             postMain {
                 if (region == StoreRegion.CN) {
                     cnAccount = account
+                    invalidateUpdates()
                     cnRiskControlHint = null
                     cnSmsTicket = null
                 } else {
                     globalAccount = account
+                    invalidateUpdates()
                     globalCodeSent = false
                     globalEmailTicket = null
                     globalRiskControlHint = null
@@ -966,6 +991,7 @@ class SpatialStoreController(
             runCatching { accountStore.save(updated) }
             postMain {
                 globalAccount = updated
+                invalidateUpdates()
                 regionRestrictedPrompt = null
                 showBanner("已同步 pico.kanglives.top CF 海外节点会话，后续全球区遇 110004 将自动兜底", isError = false)
                 if (retryItem != null) {
@@ -989,6 +1015,7 @@ class SpatialStoreController(
                         displayLabel = info.displayName.ifBlank { account.displayLabel },
                     )
                     if (region == StoreRegion.CN) cnAccount = updated else globalAccount = updated
+                    if (account.auth.uid != updated.auth.uid) invalidateUpdates()
                     runCatching { accountStore.save(updated) }
                     showBanner("${region.shortLabel} 会话有效（UID ${info.uid}）", isError = false)
                 }.onFailure { err ->
@@ -1004,10 +1031,12 @@ class SpatialStoreController(
             postMain {
                 if (region == StoreRegion.CN) {
                     cnAccount = null
+                    invalidateUpdates()
                     cnSmsTicket = null
                     cnRiskControlHint = null
                 } else {
                     globalAccount = null
+                    invalidateUpdates()
                     globalCodeSent = false
                     globalEmailTicket = null
                     globalRiskControlHint = null
@@ -1021,228 +1050,77 @@ class SpatialStoreController(
     // ---- Download, Install & Launch ----
 
     fun quickDownloadApp(app: StoreAppSummary) {
-        val account = accountFor(app.region)
-        if (account == null) {
-            showBanner("请先登录${app.region.labelZh}账号后再下载安装", isError = false)
-            openLoginDialog(app.region)
-            return
-        }
-        if (!installer.canInstallPackages()) {
-            showInstallPermissionDialog = true
-            return
-        }
-        if (downloadTask?.isActive == true) {
-            showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
-            return
-        }
-        val config = currentConfig(app.region)
-        val useMirror = useGlobalSearchMirror
-        downloadTask = DownloadTaskState(
-            appName = app.name,
-            packageName = app.packageName,
-            region = app.region,
-            phaseLabel = "正在获取「${app.name}」权益与下载地址...",
-        )
-        activeDownloadFuture = downloadWorker.submit {
-            val speedMeter = TransferSpeedMeter()
-            DownloadKeepAliveService.start(appContext, "正在下载 ${app.name}", "准备获取官方 CDN 地址...")
-            try {
-                val loaded = runCatching {
-                    client.item(app.target, config, account.auth, useGlobalWebMirror = useMirror)
-                }.getOrNull()
-                val detail = loaded?.let {
-                    if (it.entitlementStatus == null && account.auth.hasDirectCredentials) {
-                        val owned = runCatching { client.downloadInfo(app.target, account.auth, config) }.isSuccess
-                        it.copy(entitlementStatus = if (owned) 1 else 2)
-                    } else {
-                        it
-                    }
-                } ?: PublicItem(
-                    itemId = app.itemId,
-                    packageName = app.packageName,
-                    name = app.name,
-                    versionCode = app.versionCode.coerceAtLeast(1L),
-                    price = app.price,
-                    officialUrl = "${config.webStoreHost.trimEnd('/')}/${config.webRegion}/detail/1/${app.itemId}",
-                    region = app.region,
-                    iconUrl = app.iconUrl,
-                    coverUrl = app.coverUrl,
-                    summary = app.summary,
-                    publisher = app.publisher,
-                    genres = app.genres,
-                    appVersion = app.appVersion,
-                    currency = app.currency,
-                    score = app.score,
-                    entitlementStatus = null,
-                    offerExists = true,
-                )
-                if (detail.entitlementStatus != null && !detail.isOwned && !detail.isFree) {
-                    postMain {
-                        downloadTask = null
-                        openWebStorePurchase(detail)
-                        showBanner("已打开${detail.region.shortLabel}网页商店，完成付款并返回后将自动刷新购买状态", isError = false)
-                    }
-                    return@submit
-                }
-                val info = client.entitledDownloadInfo(
-                    target = detail.target,
-                    auth = account.auth,
-                    config = config,
-                    fallbackItem = detail,
-                    useGlobalWebMirror = useMirror,
-                )
-                postMain {
-                    downloadTask = DownloadTaskState(
-                        appName = detail.name,
-                        packageName = detail.packageName,
-                        region = detail.region,
-                        phaseLabel = "正在下载 APK...",
-                        receivedBytes = 0L,
-                        totalBytes = info.size,
-                    )
-                }
-                val apkFile = installer.downloadVerifiedApk(info) { received, total ->
-                    val speed = speedMeter.sample(received)
-                    val targetTotal = total ?: info.size
-                    val pct = targetTotal.takeIf { it > 0L }?.let { ((received * 100L) / it).toInt().coerceIn(0, 100) }
-                    DownloadKeepAliveService.updateProgress(appContext, "正在下载 ${detail.name}", "直连 PICO CDN 下载中...", pct)
-                    postMain {
-                        downloadTask = downloadTask?.copy(
-                            phaseLabel = "正在下载并校验安装包完整性...",
-                            receivedBytes = received,
-                            totalBytes = targetTotal,
-                            speedBytesPerSec = speed,
-                        )
-                    }
-                }
-                trackedApps.remember(detail.target, detail.region)
-                lastDownloadedForInstall = Triple(detail.packageName, detail.name, apkFile)
-                val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
-                postMain {
-                    downloadTask = downloadTask?.copy(
-                        phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
-                        receivedBytes = finalSize,
-                        totalBytes = finalSize,
-                        speedBytesPerSec = 0L,
-                    )
-                }
-                installer.installApk(apkFile, detail.packageName)
-            } catch (error: Exception) {
-                postMain {
-                    downloadTask = null
-                    refreshCacheSize()
-                    if (error.message == "下载已取消") return@postMain
-                    if (error is RegionOfferRestrictedException) {
-                        regionRestrictedPrompt = RegionRestrictedPrompt(
-                            item = error.item,
-                            message = error.message ?: "PICO 全球区返回 110004 地区限制",
-                            errorCode = error.errorCode,
-                            needsCfSession = error.needsCfSession,
-                        )
-                    }
-                    showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
-                }
-            } finally {
-                DownloadKeepAliveService.stop(appContext)
-                activeDownloadFuture = null
-            }
-        }
+        downloadAndInstall(app.asPublicItem(currentConfig(app.region)))
     }
 
     fun downloadAndInstall(detail: PublicItem) {
-        val account = accountFor(detail.region)
-        if (account == null) {
-            showBanner("请先登录${detail.region.labelZh}账号后再下载安装", isError = false)
-            openLoginDialog(detail.region)
-            return
-        }
+        val account = accountFor(detail.region) ?: return openLoginDialog(detail.region)
+        if (detail.requiresPurchase) return openWebStorePurchase(detail)
+        if (downloadTask != null || pendingConflictInstall != null) return showBanner("请先完成当前安装任务")
         if (!installer.canInstallPackages()) {
             showInstallPermissionDialog = true
             return
         }
-        if (downloadTask?.isActive == true) {
-            showBanner("当前已有正在进行的下载任务，请稍候", isError = false)
-            return
-        }
-        if (!detail.isOwned && !detail.isFree) {
-            openWebStorePurchase(detail)
-            showBanner("已打开${detail.region.shortLabel}网页商店，完成付款并返回后将自动刷新购买状态", isError = false)
-            return
-        }
-
         val config = currentConfig(detail.region)
         val useMirror = useGlobalSearchMirror
-        downloadTask = DownloadTaskState(
-            appName = detail.name,
-            packageName = detail.packageName,
-            region = detail.region,
-            phaseLabel = "正在校验应用权益与下载地址...",
-        )
+        val globalMirror = useMirror && detail.region == StoreRegion.GLOBAL
+        val auth = account.auth
+        val id = ++downloadId
+        downloadTask = DownloadTaskState(detail.name, detail.packageName, detail.region, "正在获取下载地址")
+        fun update(block: () -> Unit) = postMain { if (id == downloadId) block() }
         activeDownloadFuture = downloadWorker.submit {
-            val speedMeter = TransferSpeedMeter()
-            DownloadKeepAliveService.start(appContext, "正在下载 ${detail.name}", "准备获取官方 CDN 地址...")
+            DownloadKeepAliveService.start(appContext, "正在下载 ${detail.name}")
+            var resolving = true
             try {
-                val info = client.entitledDownloadInfo(
-                    target = detail.target,
-                    auth = account.auth,
-                    config = config,
-                    fallbackItem = detail,
-                    useGlobalWebMirror = useMirror,
-                )
-                postMain {
-                    downloadTask = DownloadTaskState(
-                        appName = detail.name,
-                        packageName = detail.packageName,
-                        region = detail.region,
-                        phaseLabel = "正在下载 APK...",
-                        receivedBytes = 0L,
-                        totalBytes = info.size,
-                    )
-                }
-                val apkFile = installer.downloadVerifiedApk(info) { received, total ->
-                    val speed = speedMeter.sample(received)
-                    val targetTotal = total ?: info.size
-                    val pct = targetTotal.takeIf { it > 0L }?.let { ((received * 100L) / it).toInt().coerceIn(0, 100) }
-                    DownloadKeepAliveService.updateProgress(appContext, "正在下载 ${detail.name}", "直连 PICO CDN 下载中...", pct)
-                    postMain {
-                        downloadTask = downloadTask?.copy(
-                            phaseLabel = "正在下载并校验安装包完整性...",
-                            receivedBytes = received,
-                            totalBytes = targetTotal,
-                            speedBytesPerSec = speed,
-                        )
+                val first = client.entitledDownloadInfo(detail.target, auth, config, detail, useMirror)
+                resolving = false
+                val (info, apk) = downloadWithRecovery(first, refresh = {
+                    if (auth.hasDirectCredentials) client.tryDownloadInfoWithFallback(detail.target, auth, config) else null
+                }, mirror = {
+                    if (globalMirror && auth.hasCfSession) client.cfEntitledDownloadInfo(detail.target, config, auth.cfSessionToken) else null
+                }) { source ->
+                    if (source.versionCode < detail.versionCode) throw ApkDownloadException("apk_metadata", "下载版本低于商店版本")
+                    val meter = TransferSpeedMeter()
+                    installer.downloadVerifiedApk(source) { received, total ->
+                        val size = total?.takeIf { it > 0L } ?: source.size.takeIf { it > 0L }
+                        val speed = meter.sample(received)
+                        val pct = size?.let { (received.toDouble() * 100 / it).toInt().coerceIn(0, 100) }
+                        DownloadKeepAliveService.updateProgress(appContext, "正在下载 ${detail.name}", "正在下载安装包", pct)
+                        update {
+                            downloadTask = downloadTask?.copy(phaseLabel = "下载并校验安装包", receivedBytes = received,
+                                totalBytes = size, speedBytesPerSec = speed)
+                        }
                     }
                 }
-                trackedApps.remember(detail.target, detail.region)
-                lastDownloadedForInstall = Triple(detail.packageName, detail.name, apkFile)
-                val finalSize = apkFile.length().takeIf { it > 0L } ?: info.size
-                postMain {
-                    downloadTask = downloadTask?.copy(
-                        phaseLabel = "正在调起系统安装器，请在弹窗中确认...",
-                        receivedBytes = finalSize,
-                        totalBytes = finalSize,
-                        speedBytesPerSec = 0L,
-                    )
+                if (downloadId != id || Thread.currentThread().isInterrupted) return@submit
+                val pending = PendingConflictInstall(detail.name, detail.packageName, apk, info.versionCode, detail.region, detail.itemId)
+                update {
+                    downloadTask = downloadTask?.copy(phaseLabel = "请在系统窗口确认安装", cancellable = false, speedBytesPerSec = 0)
                 }
-                installer.installApk(apkFile, detail.packageName)
+                submitInstall(pending, id)
             } catch (error: Exception) {
-                postMain {
+                update {
                     downloadTask = null
                     refreshCacheSize()
-                    if (error.message == "下载已取消") return@postMain
-                    if (error is RegionOfferRestrictedException) {
-                        regionRestrictedPrompt = RegionRestrictedPrompt(
-                            item = error.item,
-                            message = error.message ?: "PICO 全球区返回 110004 地区限制",
-                            errorCode = error.errorCode,
-                            needsCfSession = error.needsCfSession,
-                        )
+                    val code = (error as? StoreApiException)?.errorCode
+                    when {
+                        error is PurchaseRequiredException -> openWebStorePurchase(error.item)
+                        error is UnavailableItemException -> showBanner(error.message.orEmpty(), true)
+                        code in listOf(10006, 10005, 10001) -> openLoginDialog(detail.region)
+                        error is ApkDownloadException && error.code == "apk_metadata" ->
+                            showBanner("安装包与商店版本或校验信息不一致，已停止安装。请稍后刷新重试。", true)
+                        resolving || (error is ApkDownloadException && error.code in setOf("apk_network", "apk_expired", "apk_transfer")) -> {
+                            regionRestrictedPrompt = RegionRestrictedPrompt(
+                                detail, "无法下载「${detail.name}」。可在${detail.region.labelZh}核对权益，或从网页下载。",
+                                code, globalMirror && !auth.hasCfSession,
+                            )
+                        }
+                        else -> showBanner(error.message ?: "安装失败，请重试", true)
                     }
-                    showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
                 }
             } finally {
                 DownloadKeepAliveService.stop(appContext)
-                activeDownloadFuture = null
+                update { activeDownloadFuture = null }
             }
         }
     }
@@ -1256,48 +1134,102 @@ class SpatialStoreController(
         installer.openInstallPermissionSettings()
     }
 
+    private fun hasConflict(pending: PendingConflictInstall): Boolean =
+        installer.confirmedSignerConflict(pending.apkFile, pending.packageName)
+
+    private fun submitInstall(pending: PendingConflictInstall, id: Long) {
+        if (id != downloadId) return
+        val data = JSONObject().put("item", pending.itemId).put("pkg", pending.packageName)
+            .put("version", pending.versionCode).put("file", pending.apkFile.name)
+            .put("name", pending.appName).put("region", pending.region.wireName)
+        check(prefs.edit().putString("install", data.toString()).remove("conflict").commit()) { "无法记录待安装任务" }
+        lastDownloadedForInstall = pending
+        if (id == downloadId) installer.installApk(pending.apkFile, pending.packageName, expectedVersion = pending.versionCode)
+    }
+
+    private fun recordInstalled(pending: PendingConflictInstall) {
+        trackedApps.remember(StoreTarget(pending.itemId, pending.packageName, pending.appName), pending.region)
+        lastDownloadedForInstall = null
+        prefs.edit().remove("install").remove("conflict").apply()
+        downloadWorker.execute {
+            installer.cleanupInstalledPackageApks(pending.packageName, pending.versionCode)
+            refreshCacheSize()
+        }
+    }
+
+    private fun restoreInstall() {
+        val saved = prefs.getString("install", null)
+        val selfVersion = prefs.getString("self_install_version", null)
+        val id = downloadId
+        downloadWorker.execute {
+            if (selfVersion != null && AppSelfUpdater.compareVersions(appVersionName, selfVersion) >= 0) {
+                selfUpdater.clearCache()
+                if (selfUpdater.cacheSizeBytes() == 0L) prefs.edit().remove("self_install_version").apply()
+                refreshCacheSize()
+            }
+            if (saved == null) return@execute
+            val pending = runCatching {
+                val obj = JSONObject(saved)
+                PendingConflictInstall(obj.getString("name"), obj.getString("pkg"), installer.cachedApk(obj.getString("file")),
+                    obj.getLong("version"), StoreRegion.fromWireName(obj.getString("region")), obj.getString("item"))
+            }.getOrNull() ?: return@execute
+            val local = runCatching { scanner.findInstalled(pending.packageName) }.getOrElse { return@execute }
+            val conflict = prefs.getBoolean("conflict", false)
+            val canResume = conflict && pending.apkFile.isFile &&
+                (local == null || installer.confirmedSignerConflict(pending.apkFile, pending.packageName))
+            postMain {
+                if (downloadId != id) return@postMain
+                when {
+                    canResume -> pendingConflictInstall = pending
+                    local != null && local.versionCode >= pending.versionCode -> recordInstalled(pending)
+                    else -> prefs.edit().remove("install").remove("conflict").apply()
+                }
+            }
+        }
+    }
+
     fun dismissConflictInstallDialog() {
         pendingConflictInstall = null
+        lastDownloadedForInstall = null
+        prefs.edit().remove("install").remove("conflict").apply()
     }
 
     fun requestUninstallForConflict() {
         val pending = pendingConflictInstall ?: return
-        pendingConflictInstall = pending.copy(waitingUninstallResume = true)
-        if (!installer.requestUninstall(pending.packageName)) {
-            showBanner("无法拉起系统卸载界面，请在头显应用管理中手动卸载 ${pending.appName} 后返回本应用", isError = true)
+        if (pending.waitingUninstallResume || downloadTask != null) return
+        downloadWorker.execute {
+            val result = runCatching {
+                installer.verifyCached(pending.apkFile, pending.packageName, pending.versionCode)
+                check(installer.confirmedSignerConflict(pending.apkFile, pending.packageName)) { "无法确认签名冲突，请检查已安装版本" }
+                check(prefs.edit().putBoolean("conflict", true).commit()) { "无法保存续装任务" }
+            }
+            postMain {
+                if (pendingConflictInstall != pending) return@postMain
+                result.onSuccess {
+                    if (installer.requestUninstall(pending.packageName)) {
+                        pendingConflictInstall = pending.copy(waitingUninstallResume = true)
+                    } else showBanner("无法打开系统卸载界面", true)
+                }.onFailure { showBanner(it.message ?: "安装包校验失败", true) }
+            }
         }
     }
 
     fun retryPendingConflictInstall() {
         val pending = pendingConflictInstall ?: return
-        if (!pending.apkFile.isFile) {
-            pendingConflictInstall = null
-            showBanner("缓存安装包已清理，请重新点击下载安装", isError = true)
-            return
-        }
-        val stillInstalled = scanner.readInstalled(pending.packageName) != null
-        if (stillInstalled) {
-            showBanner("检测到本机仍存在旧版「${pending.appName}」，请先完成卸载后再继续安装", isError = true)
-            return
-        }
-        pendingConflictInstall = null
-        val size = pending.apkFile.length()
-        downloadTask = DownloadTaskState(
-            appName = pending.appName,
-            packageName = pending.packageName,
-            region = activeRegion,
-            phaseLabel = "旧版已卸载，正在直接安装已校验的官方安装包...",
-            receivedBytes = size,
-            totalBytes = size,
-        )
+        if (downloadTask != null) return
+        val id = ++downloadId
+        downloadTask = DownloadTaskState(pending.appName, pending.packageName, pending.region, "正在校验缓存安装包", cancellable = false)
         downloadWorker.execute {
             try {
-                lastDownloadedForInstall = Triple(pending.packageName, pending.appName, pending.apkFile)
-                installer.installApk(pending.apkFile, pending.packageName)
+                check(scanner.findInstalled(pending.packageName) == null) { "旧版仍在本机，已停止续装" }
+                installer.verifyCached(pending.apkFile, pending.packageName, pending.versionCode)
+                postMain { pendingConflictInstall = null }
+                submitInstall(pending, id)
             } catch (error: Exception) {
                 postMain {
                     downloadTask = null
-                    showBanner("继续安装失败：${error.message ?: "请重试"}", isError = true)
+                    pendingConflictInstall = pending.copy(waitingUninstallResume = false)
+                    showBanner(error.message ?: "继续安装失败", true)
                 }
             }
         }
@@ -1311,7 +1243,7 @@ class SpatialStoreController(
         val prompt = regionRestrictedPrompt ?: return
         regionRestrictedPrompt = null
         openWebStorePurchase(prompt.item)
-        showBanner("请在官方网页点击免费获取，完成后关闭窗口会自动刷新入库状态", isError = false)
+        showBanner("返回后将刷新购买状态")
     }
 
     fun openMirrorWebForRestrictedPrompt() {
@@ -1353,20 +1285,22 @@ class SpatialStoreController(
             val loaded = runCatching { client.item(target, config, auth, useGlobalWebMirror = useMirror) }.getOrNull() ?: return@execute
             val refreshed = if (loaded.entitlementStatus == null && auth != null && auth.hasDirectCredentials) {
                 val owned = runCatching { client.downloadInfo(target, auth, config) }.isSuccess
-                loaded.copy(entitlementStatus = if (owned) 1 else 2)
+                if (owned) loaded.copy(entitlementStatus = 1) else loaded
             } else {
                 loaded
             }
             postMain {
-                if (selectedDetail?.itemId == target.itemId) {
+                if (selectedDetail?.itemId == target.itemId && selectedDetail?.region == region) {
                     selectedDetail = refreshed
                     selectedDetailInstalled = scanner.readInstalled(refreshed.packageName)
                 }
                 if (auth != null) {
                     if (refreshed.isOwned) {
                         showBanner("已确认「${refreshed.name}」购买成功，现在可以直接点击「获取并安装」", isError = false)
-                    } else if (!refreshed.isFree) {
+                    } else if (refreshed.requiresPurchase) {
                         showBanner("暂未检测到「${refreshed.name}」已入库，如刚完成支付可稍后点右上角刷新", isError = false)
+                    } else if (!refreshed.isFree) {
+                        showBanner("暂时无法确认购买状态，请稍后刷新")
                     }
                 }
             }
@@ -1385,90 +1319,118 @@ class SpatialStoreController(
         reconcileInstalledState()
     }
 
+    private fun invalidateUpdates() {
+        regionCatalogCache.clear()
+        scanRevision++
+        scanJob?.cancel(true)
+        checkingUpdates = false
+        hasScannedUpdates = false
+        updateScanProgress = null
+        matches = emptyMap()
+        unmatched = emptySet()
+        incomplete = emptySet()
+        publishUpdates()
+        if (activeDestination == NavDestination.UPDATES) scanLocalAndCheckUpdates()
+    }
+
+    private fun publishUpdates() {
+        val fresh = matches.mapNotNull { (pkg, candidate) ->
+            installedByPackage[pkg]?.let { candidate.withInstalled(it) }
+        }.sortedBy { it.remote.name.lowercase() }
+        availableUpdates = fresh.filter { it.hasUpdate }
+        upToDateApps = fresh.filter { !it.hasUpdate && !it.incomplete }
+        unmatchedInstalledApps = unmatched.mapNotNull(installedByPackage::get)
+        incompleteApps = (incomplete + fresh.filter { !it.hasUpdate && it.incomplete }.map { it.installed.packageName })
+            .mapNotNull(installedByPackage::get)
+    }
+
     fun reconcileInstalledState(changedPackage: String? = null) {
-        val extra = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
-        val scanned = scanner.scanCandidateApps(extraKnownPackages = extra)
-        val freshMap = scanned.associateBy { it.packageName }
-        installedByPackage = freshMap
-
-        selectedDetail?.let { detail ->
-            selectedDetailInstalled = freshMap[detail.packageName] ?: scanner.readInstalled(detail.packageName)
-        }
-
-        if (availableUpdates.isNotEmpty() || upToDateApps.isNotEmpty()) {
-            val combined = (availableUpdates + upToDateApps).distinctBy { it.installed.packageName }
-            val nextUpdates = mutableListOf<AppUpdateCandidate>()
-            val nextUpToDate = mutableListOf<AppUpdateCandidate>()
-            for (candidate in combined) {
-                val pkg = candidate.installed.packageName
-                val fresh = freshMap[pkg] ?: scanner.readInstalled(pkg) ?: continue
-                val stillHasUpdate = candidate.remote.versionCode > fresh.versionCode
-                val refreshedCandidate = candidate.copy(installed = fresh, hasUpdate = stillHasUpdate)
-                if (stillHasUpdate) nextUpdates += refreshedCandidate else nextUpToDate += refreshedCandidate
+        val extra = catalogApps.mapTo(mutableSetOf()) { it.packageName }
+        val pending = pendingConflictInstall
+        packageWorker.execute {
+            val snapshot = runCatching {
+                if (changedPackage == null) scanner.scanCandidateApps(extra + knownPackages).associateBy { it.packageName }
+                else scanner.findInstalled(changedPackage)?.let { mapOf(changedPackage to it) }.orEmpty()
+            }.getOrElse {
+                postMain { showBanner("读取本机应用失败，请重试", true) }
+                return@execute
             }
-            availableUpdates = nextUpdates.sortedBy { it.remote.name.lowercase() }
-            upToDateApps = nextUpToDate.sortedBy { it.remote.name.lowercase() }
-        }
-
-        if (changedPackage != null && unmatchedInstalledApps.any { it.packageName == changedPackage }) {
-            val fresh = freshMap[changedPackage] ?: scanner.readInstalled(changedPackage)
-            unmatchedInstalledApps = if (fresh == null) {
-                unmatchedInstalledApps.filterNot { it.packageName == changedPackage }
-            } else {
-                unmatchedInstalledApps.map { if (it.packageName == changedPackage) fresh else it }
+            val waiting = pending?.takeIf { it.waitingUninstallResume && (changedPackage == null || changedPackage == it.packageName) }
+            val removed = waiting != null && runCatching { scanner.findInstalled(waiting.packageName) == null }.getOrDefault(false)
+            postMain {
+                val before = installedByPackage
+                installedByPackage = if (changedPackage == null) snapshot else (before - changedPackage) + snapshot
+                selectedDetail?.let { selectedDetailInstalled = installedByPackage[it.packageName] }
+                publishUpdates()
+                if (waiting != null && pendingConflictInstall == waiting) {
+                    if (removed) retryPendingConflictInstall()
+                    else if (changedPackage == null) pendingConflictInstall = waiting.copy(waitingUninstallResume = false)
+                }
+                val added = snapshot.keys.filter { it !in before && it !in matches }
+                if (checkingUpdates) changedDuringScan.addAll(added)
+                else if (hasScannedUpdates && added.isNotEmpty()) checkPackages(added.toSet())
             }
-        }
-
-        // If user just finished uninstalling a signature-conflicting third-party build, resume installing our verified APK immediately.
-        val conflict = pendingConflictInstall
-        if (conflict != null && conflict.waitingUninstallResume &&
-            freshMap[conflict.packageName] == null && scanner.readInstalled(conflict.packageName) == null
-        ) {
-            retryPendingConflictInstall()
         }
     }
 
     fun scanLocalAndCheckUpdates() {
-        if (checkingUpdates) return
+        if (!checkingUpdates) checkPackages(null)
+    }
+
+    private fun checkPackages(packages: Set<String>?) {
+        val revision = ++scanRevision
         checkingUpdates = true
+        changedDuringScan.clear()
         updateScanProgress = 0 to 0
         val device = activeDevice
-        val currentRegion = activeRegion
-        val cnAuth = cnAccount?.auth
-        val globalAuth = globalAccount?.auth
-        val extraKnown = (catalogApps.map { it.packageName } + seedGlobalCatalog.map { it.packageName }).toSet()
-
-        val useMirror = useGlobalSearchMirror
-        updateWorker.execute {
-            val installed = scanner.scanCandidateApps(extraKnownPackages = extraKnown)
-            postMain {
-                installedByPackage = installed.associateBy { it.packageName }
-                updateScanProgress = 0 to installed.size
-            }
-            val summary = updateChecker.scanUpdates(
-                installedApps = installed,
-                device = device,
-                activeRegion = currentRegion,
-                cnAuth = cnAuth,
-                globalAuth = globalAuth,
-                useGlobalWebMirror = useMirror,
-                trackedApps = trackedApps,
-            ) { checked, total ->
-                postMain { updateScanProgress = checked to total }
+        val region = activeRegion
+        val cn = cnAccount?.auth
+        val global = globalAccount?.auth
+        val mirror = useGlobalSearchMirror
+        val extra = catalogApps.mapTo(mutableSetOf()) { it.packageName }
+        packageWorker.execute {
+            val local = runCatching {
+                if (packages == null) scanner.scanCandidateApps(extra + knownPackages)
+                else packages.mapNotNull(scanner::findInstalled)
             }
             postMain {
-                checkingUpdates = false
-                hasScannedUpdates = true
-                updateScanProgress = null
-                availableUpdates = summary.updates
-                upToDateApps = summary.upToDate
-                unmatchedInstalledApps = summary.unmatchedInstalled
-                val msg = when {
-                    summary.updates.isNotEmpty() -> "扫描完成：发现 ${summary.updates.size} 个本地应用有新版本可更新"
-                    summary.totalScanned == 0 -> "未发现可检测的第三方已安装应用"
-                    else -> "已扫描 ${summary.totalScanned} 个本机应用，匹配商店的 ${summary.upToDate.size} 个应用均为最新版本"
+                if (revision != scanRevision) return@postMain
+                val installed = local.getOrElse {
+                    checkingUpdates = false
+                    updateScanProgress = null
+                    showBanner("无法读取已安装应用", true)
+                    return@postMain
                 }
-                showBanner(msg, isError = false)
+                if (packages == null) installedByPackage = installed.associateBy { it.packageName }
+                updateScanProgress = 0 to installed.size
+                scanJob = scanWorker.submit {
+                    val result = runCatching {
+                        updateChecker.scanUpdates(installed, device, region, cn, global, mirror, trackedApps) { done, total ->
+                            postMain { if (revision == scanRevision) updateScanProgress = done to total }
+                        }
+                    }
+                    postMain finish@{
+                        if (revision != scanRevision) return@finish
+                        checkingUpdates = false
+                        updateScanProgress = null
+                        val summary = result.getOrElse {
+                            showBanner("本次检测未完成，请重试", true)
+                            return@finish
+                        }
+                        val checked = packages ?: emptySet()
+                        matches = (if (packages == null) emptyMap() else matches - checked) +
+                            (summary.updates + summary.upToDate).associateBy { it.installed.packageName }
+                        incomplete = (if (packages == null) emptySet() else incomplete - checked) +
+                            summary.incompleteApps.map { it.packageName }
+                        unmatched = (if (packages == null) emptySet() else unmatched - checked) +
+                            summary.unmatchedInstalled.map { it.packageName }
+                        hasScannedUpdates = true
+                        if (packages == null) lastScanAt = android.os.SystemClock.elapsedRealtime()
+                        publishUpdates()
+                        val more = changedDuringScan.filter { it in installedByPackage && it !in matches }.toSet()
+                        if (more.isNotEmpty()) checkPackages(more)
+                    }
+                }
             }
         }
     }
@@ -1503,6 +1465,9 @@ class SpatialStoreController(
                         iconUrl = obj.optString("iconUrl").ifBlank { null },
                         coverUrl = obj.optString("coverUrl").ifBlank { null },
                         publisher = obj.optString("publisher"),
+                    summary = obj.optString("summary"),
+                    genres = obj.optString("genres"),
+                    score = obj.optDouble("score").takeIf { it.isFinite() && it > 0 },
                         region = region,
                     )
                     favoriteCache[favoriteKey(region, itemId)] = summary
@@ -1526,7 +1491,10 @@ class SpatialStoreController(
                     .put("currency", item.currency)
                     .put("iconUrl", item.iconUrl.orEmpty())
                     .put("coverUrl", item.coverUrl.orEmpty())
-                    .put("publisher", item.publisher),
+                    .put("publisher", item.publisher)
+                    .put("summary", item.summary)
+                    .put("genres", item.genres)
+                    .put("score", item.score),
             )
         }
         prefs.edit()
@@ -1534,9 +1502,6 @@ class SpatialStoreController(
             .putString("favorite_items_json", arr.toString())
             .apply()
     }
-
-    private fun seedsFor(region: StoreRegion, device: PicoDevice): List<StoreAppSummary> =
-        CatalogSeedLoader.seedsFor(region, device, seedGlobalCatalog)
 
     private fun mergeUnique(primary: List<StoreAppSummary>, secondary: List<StoreAppSummary>): List<StoreAppSummary> {
         val map = linkedMapOf<String, StoreAppSummary>()
@@ -1548,8 +1513,12 @@ class SpatialStoreController(
     fun close() {
         DownloadKeepAliveService.stop(appContext)
         installer.close()
+        runCatching { appContext.unregisterReceiver(packageEvents) }
+        scanWorker.shutdownNow()
+        packageWorker.shutdownNow()
         imageLoader.close()
         catalogWorker.shutdownNow()
+        ownershipWorker.shutdownNow()
         authWorker.shutdownNow()
         downloadWorker.shutdownNow()
         updateWorker.shutdownNow()

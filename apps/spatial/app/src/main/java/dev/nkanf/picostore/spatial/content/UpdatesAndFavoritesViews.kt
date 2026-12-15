@@ -68,20 +68,24 @@ fun UpdatesView(controller: SpatialStoreController) {
             titleAlignment = TitleAlignment.Center,
             title = {
                 Column {
-                    Text("本地应用与双区更新中心", fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "自动扫描头显已安装的第三方应用，同时对照中国区与全球区商店最新版本",
-                        style = PicoTheme.typography.bodySmall,
-                        color = PicoTheme.colorScheme.labelSecondary,
-                    )
+                    Text("应用更新", fontWeight = FontWeight.Bold)
                 }
             },
             trailingActions = {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val cacheMb = String.format(java.util.Locale.US, "%.1f MB", controller.cacheSizeBytes / (1024.0 * 1024.0))
                     Button(
+                        onClick = { controller.clearAppCaches(apksOnly = true) },
+                        enabled = controller.canClearCaches,
+                        size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PicoTheme.colorScheme.fillSecondary,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text("清理安装包") }
+                    Button(
                         onClick = { controller.clearAppCaches() },
-                        enabled = controller.downloadTask?.isActive != true,
+                        enabled = controller.canClearCaches,
                         size = ButtonDefaults.Regular,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PicoTheme.colorScheme.fillSecondary,
@@ -95,7 +99,7 @@ fun UpdatesView(controller: SpatialStoreController) {
                         enabled = !controller.checkingUpdates,
                         size = ButtonDefaults.Regular,
                     ) {
-                        Text(if (controller.checkingUpdates) "正在扫描检测..." else "扫描本机并检查更新")
+                        Text(if (controller.checkingUpdates) "检测中" else "检查更新")
                     }
                 }
             },
@@ -103,7 +107,7 @@ fun UpdatesView(controller: SpatialStoreController) {
 
         Divider(modifier = Modifier.fillMaxWidth())
 
-        if (controller.checkingUpdates) {
+        if (controller.checkingUpdates && !controller.hasScannedUpdates) {
             val progress = controller.updateScanProgress
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -177,7 +181,7 @@ fun UpdatesView(controller: SpatialStoreController) {
                         isUpdate = true,
                     )
                 }
-            } else if (controller.hasScannedUpdates) {
+            } else if (controller.hasScannedUpdates && controller.incompleteApps.isEmpty() && controller.upToDateApps.isNotEmpty()) {
                 item {
                     Column(
                         modifier = Modifier
@@ -202,6 +206,13 @@ fun UpdatesView(controller: SpatialStoreController) {
                 }
             }
 
+            if (controller.incompleteApps.isNotEmpty()) {
+                item {
+                    Text("双区检测未完成（${controller.incompleteApps.size}）", fontWeight = FontWeight.SemiBold)
+                    Text(controller.incompleteApps.joinToString("、") { it.label }, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = PicoTheme.colorScheme.labelSecondary)
+                }
+            }
             if (controller.upToDateApps.isNotEmpty()) {
                 item {
                     Text(
@@ -223,16 +234,16 @@ fun UpdatesView(controller: SpatialStoreController) {
             if (controller.unmatchedInstalledApps.isNotEmpty()) {
                 item {
                     Text(
-                        text = "其他已安装的本地应用（未在商店目录匹配 · ${controller.unmatchedInstalledApps.size}）",
+                        text = "其他已安装的本地应用（未在商店目录匹配  ${controller.unmatchedInstalledApps.size}）",
                         style = PicoTheme.typography.titleSmall,
                         color = PicoTheme.colorScheme.labelSecondary,
                     )
                 }
-                items(controller.unmatchedInstalledApps.take(30), key = { "raw:${it.packageName}" }) { app ->
+                items(controller.unmatchedInstalledApps, key = { "raw:${it.packageName}" }) { app ->
                     ListItem(
                         headlineContent = { Text(app.label) },
                         supportingContent = {
-                            Text("${app.packageName} · 本地 v${app.versionName} (${app.versionCode})")
+                            Text("${app.packageName}  本地 v${app.versionName} (${app.versionCode})")
                         },
                         trailingContent = {
                             Button(
@@ -282,7 +293,7 @@ private fun ClientSelfUpdateCard(controller: SpatialStoreController) {
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "客户端版本与在线升级 · ${controller.appEditionLabel}",
+                    text = "客户端版本与在线升级  ${controller.appEditionLabel}",
                     style = PicoTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -291,12 +302,12 @@ private fun ClientSelfUpdateCard(controller: SpatialStoreController) {
                         controller.selfUpdateChecking -> "正在通过${controller.selfUpdateMirrorMode.labelZh}检查最新版本..."
                         hasUpdate && latest != null -> buildString {
                             append("发现新版本 v${latest.versionName}（${latest.tag}）")
-                            if (sizeText != null) append(" · $sizeText")
-                            append(" · 来源：${latest.sourceLabel}")
+                            if (sizeText != null) append("  $sizeText")
+                            append("  来源：${latest.sourceLabel}")
                         }
-                        latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新 · 来源：${latest.sourceLabel}"
-                        controller.selfUpdateError != null -> "当前 v${controller.appVersionName} · 上次检测失败：${controller.selfUpdateError}"
-                        else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode}) · 支持大陆镜像自动加速与 SHA-256 校验"
+                        latest != null -> "当前 v${controller.appVersionName} (Build ${controller.appVersionCode}) 已是最新  来源：${latest.sourceLabel}"
+                        controller.selfUpdateError != null -> "当前 v${controller.appVersionName}  上次检测失败：${controller.selfUpdateError}"
+                        else -> "当前版本 v${controller.appVersionName} (Build ${controller.appVersionCode})  支持大陆镜像自动加速与 SHA-256 校验"
                     },
                     style = PicoTheme.typography.bodySmall,
                     color = if (hasUpdate) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary,
@@ -396,7 +407,8 @@ private fun UpdateCandidateRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(candidate.remote.name, fontWeight = FontWeight.SemiBold)
+                Text(candidate.remote.name, modifier = Modifier.weight(1f, fill = false), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 RegionTagChip(candidate.region)
             }
         },
@@ -408,7 +420,7 @@ private fun UpdateCandidateRow(
                 "(${candidate.remote.versionCode})"
             }
             Text(
-                if (isUpdate) "本地 $localVer  →  商店最新 $remoteVer" else "本地 $localVer · 已是最新",
+                if (isUpdate) "本地 $localVer  →  $remoteVer" + (if (candidate.incomplete) "  部分来源未验证" else "") else "本地 $localVer  已是最新",
             )
         },
         trailingContent = {
@@ -428,7 +440,7 @@ private fun UpdateCandidateRow(
                         onClick = { controller.downloadAndInstall(candidate.remote) },
                         size = ButtonDefaults.Small,
                     ) {
-                        Text(if (regionSignedIn) "立即更新" else "登录${candidate.region.shortLabel}更新")
+                        Text(if (!regionSignedIn) "登录更新" else if (candidate.remote.requiresPurchase) "前往购买" else "立即更新")
                     }
                 } else {
                     Button(

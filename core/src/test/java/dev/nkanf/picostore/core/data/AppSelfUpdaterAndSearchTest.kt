@@ -34,11 +34,11 @@ class AppSelfUpdaterAndSearchTest {
     private val validSha256 = sha256Hex(validApkBytes)
 
     @Test
-    fun globalSearchUsesWebMirrorFirstAndFallsBackToAuthenticatedPicoSearch() {
+    fun globalSearchPrefersOfficialAndFallsBackToMirror() {
         val mirrorJson = """
             {"items":[{"itemId":"1444","packageName":"games.b4t.epicrollercoasters.pico.neo2","name":"疯狂过山车 VR","versionCode":5765,"price":"0","currency":"USD","iconUrl":null,"coverUrl":"https://zstatic.us-appstore.picovr.com/c.png","genres":"竞速","score":3.5}],"nextId":16}
         """.trimIndent()
-        val seenUrls = mutableListOf<String>()
+        val seenUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         val client = DualRegionClient(
             StoreTransport { req, _ ->
                 seenUrls += req.url
@@ -51,9 +51,10 @@ class AppSelfUpdaterAndSearchTest {
         assertEquals("1444", page.items[0].itemId)
         assertEquals("疯狂过山车 VR", page.items[0].name)
         assertEquals(16, page.nextId)
-        assertTrue(seenUrls.first().startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search"))
+        assertTrue(seenUrls.any { it.startsWith(cfg.storeHost) })
+        assertTrue(seenUrls.any { it.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search") })
 
-        val fallbackRequests = mutableListOf<Pair<String, Map<String, String>>>()
+        val fallbackRequests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Map<String, String>>>()
         val fallbackClient = DualRegionClient(
             StoreTransport { req, _ ->
                 fallbackRequests += req.url to req.headers
@@ -70,7 +71,8 @@ class AppSelfUpdaterAndSearchTest {
         val recovered = fallbackClient.search("疯狂过山车 VR", cfg, nextId = 1, auth = auth, useGlobalWebMirror = true)
         assertEquals(1, recovered.items.size)
         assertEquals(16, recovered.nextId)
-        val picoReq = fallbackRequests.last()
+        val picoReq = fallbackRequests.single { it.first.startsWith(cfg.storeHost) }
+        assertFalse(fallbackRequests.single { it.first.startsWith(DualRegionProtocol.WEB_MIRROR_HOST) }.second.containsKey("X-Tt-Token"))
         assertTrue(picoReq.first.contains("uid=98765"))
         assertEquals("tok123", picoReq.second["X-Tt-Token"])
     }
@@ -260,7 +262,7 @@ class AppSelfUpdaterAndSearchTest {
         assertEquals(1, catalogCalls)
         assertEquals(2, summary.updates.size)
         assertEquals(setOf("com.nextgenreality.GunClubVR", "com.hidden.reality.series"), summary.updates.map { it.installed.packageName }.toSet())
-        assertEquals(listOf("com.local.unlisted.tool"), summary.unmatchedInstalled.map { it.packageName })
+        assertEquals(listOf("com.local.unlisted.tool"), summary.incompleteApps.map { it.packageName })
     }
 
     @Test
@@ -418,7 +420,7 @@ class AppSelfUpdaterAndSearchTest {
     }
 
     @Test
-    fun mirrorEmptySearchDoesNotHammerBlockedDirectGlobalEndpoint() {
+    fun emptyMirrorAfterBlockedDirectSearchDoesNotRetryOfficial() {
         var directSearchCalls = 0
         val client = DualRegionClient(
             StoreTransport { req, _ ->
@@ -426,7 +428,7 @@ class AppSelfUpdaterAndSearchTest {
                     req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/search") -> StoreResponse(200, """{"items":[],"nextId":null}""")
                     req.url.contains("/api/app/v2/search/aggregation") -> {
                         directSearchCalls++
-                        throw IOException("should not call direct global search when mirror returned empty 200")
+                        throw IOException("offline")
                     }
                     else -> throw AssertionError("Unexpected URL: ${req.url}")
                 }
@@ -434,7 +436,7 @@ class AppSelfUpdaterAndSearchTest {
         )
         val page = client.search("SomeSideloadedTool", StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO), useGlobalWebMirror = true)
         assertTrue(page.items.isEmpty())
-        assertEquals(0, directSearchCalls)
+        assertEquals(1, directSearchCalls)
     }
 
     @Test

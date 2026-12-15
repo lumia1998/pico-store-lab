@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import dev.nkanf.picostore.core.sdk.readBounded
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -110,8 +111,10 @@ class StoreImageLoader(context: Context) {
             conn.setRequestProperty("User-Agent", "PicoStoreVR/0.1.3")
             conn.setRequestProperty("Accept", "image/*,*/*;q=0.8")
             if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { it.readBytes() }
-            if (bytes.isEmpty() || bytes.size > 20 * 1024 * 1024) return null
+            val maxBytes = 20 * 1024 * 1024
+            if (conn.contentLengthLong > maxBytes) return null
+            val bytes = conn.inputStream.use { it.readBounded(maxBytes) }
+            if (bytes.isEmpty()) return null
             return bytes
         } finally {
             conn.disconnect()

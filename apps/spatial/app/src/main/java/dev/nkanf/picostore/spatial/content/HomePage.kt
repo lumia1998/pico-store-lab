@@ -78,7 +78,7 @@ fun SpatialStoreShell(controller: SpatialStoreController) {
                     ) {
                         Text("PICO Store Lab", maxLines = 1, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${controller.activeDevice.displayName} · 2D 空间版",
+                            text = "${controller.activeDevice.displayName}  2D 空间版",
                             style = PicoTheme.typography.labelMedium,
                             color = PicoTheme.colorScheme.labelSecondary,
                             maxLines = 1,

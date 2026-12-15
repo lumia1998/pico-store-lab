@@ -36,6 +36,7 @@ data class DownloadTaskState(
     val totalBytes: Long? = null,
     val speedBytesPerSec: Long = 0L,
     val isActive: Boolean = true,
+    val cancellable: Boolean = true,
 ) {
     val fraction: Float?
         get() = totalBytes?.takeIf { it > 0L }?.let { (receivedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
@@ -73,6 +74,9 @@ data class PendingConflictInstall(
     val appName: String,
     val packageName: String,
     val apkFile: File,
+    val versionCode: Long,
+    val region: StoreRegion,
+    val itemId: String,
     val detailMessage: String = "",
     val waitingUninstallResume: Boolean = false,
 )
