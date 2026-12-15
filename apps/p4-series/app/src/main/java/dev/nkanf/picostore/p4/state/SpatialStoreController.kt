@@ -83,6 +83,7 @@ data class RegionRestrictedPrompt(
     val item: PublicItem,
     val message: String,
     val errorCode: Int? = 110004,
+    val needsCfSession: Boolean = false,
 )
 
 class SpatialStoreController(context: Context) {
@@ -114,6 +115,8 @@ class SpatialStoreController(context: Context) {
 
     @Volatile
     private var lastDownloadedForInstall: Triple<String, String, File>? = null
+    @Volatile
+    private var pendingCfRetryItem: PublicItem? = null
 
     private val installer = SpatialInstaller(
         context = appContext,
@@ -639,7 +642,7 @@ class SpatialStoreController(context: Context) {
             val result = runCatching {
                 val cfg = StoreConfig.forRegion(region, device)
                 val loaded = client.item(target, cfg, auth, useGlobalWebMirror = useMirror)
-                if (loaded.entitlementStatus == null && auth != null && auth.isUsable) {
+                if (loaded.entitlementStatus == null && auth != null && auth.hasDirectCredentials) {
                     val owned = runCatching { client.downloadInfo(target, auth, cfg) }.isSuccess
                     loaded.copy(entitlementStatus = if (owned) 1 else 2)
                 } else {
@@ -690,19 +693,23 @@ class SpatialStoreController(context: Context) {
         if (authBusy) return
         authBusy = true
         globalRiskControlHint = null
+        val allowCf = useGlobalSearchMirror
         authWorker.execute {
-            val result = runCatching { client.sendGlobalEmailCode(email, currentConfig(StoreRegion.GLOBAL)) }
+            val result = runCatching {
+                client.sendGlobalEmailCode(email, currentConfig(StoreRegion.GLOBAL), allowCfFallback = allowCf)
+            }
             postMain {
                 authBusy = false
                 result.onSuccess { ticket ->
                     globalEmailTicket = ticket
                     globalCodeSent = true
-                    showBanner("全球区验证码已发送至 $email，请查收邮件", isError = false)
+                    val via = if (ticket.viaCfMirror) "（已自动通过 CF 海外节点发送）" else ""
+                    showBanner("全球区验证码已发送至 $email$via，请查收邮件", isError = false)
                 }.onFailure { err ->
                     if (err is RiskControlException) {
                         globalRiskControlHint = err.message
                     }
-                    showBanner(err.message ?: "全球区验证码发送失败，建议改用官方网页登录", isError = true)
+                    showBanner(err.message ?: "全球区验证码发送失败，建议改用邮箱密码或官方网页登录", isError = true)
                 }
             }
         }
@@ -713,15 +720,29 @@ class SpatialStoreController(context: Context) {
         authBusy = true
         globalRiskControlHint = null
         val ticket = globalEmailTicket
+        val allowCf = useGlobalSearchMirror
+        val existing = globalAccount
         authWorker.execute {
             val result = runCatching {
                 val cfg = currentConfig(StoreRegion.GLOBAL)
-                val auth = client.loginGlobalEmail(email, code, cfg, ticket = ticket)
+                val rawAuth = client.loginGlobalEmail(email, code, cfg, ticket = ticket, allowCfFallback = allowCf)
+                val mergedAuth = if (!rawAuth.hasDirectCredentials && existing?.auth?.hasDirectCredentials == true) {
+                    existing.auth.copy(cfSessionToken = rawAuth.cfSessionToken)
+                } else if (rawAuth.hasDirectCredentials && !rawAuth.hasCfSession && existing?.auth?.hasCfSession == true) {
+                    rawAuth.copy(cfSessionToken = existing.auth.cfSessionToken)
+                } else {
+                    rawAuth
+                }
+                val method = if (!rawAuth.hasDirectCredentials && rawAuth.hasCfSession) {
+                    LoginMethod.CF_MIRROR_OTP
+                } else {
+                    LoginMethod.EMAIL_OTP
+                }
                 val account = SignedInAccount(
                     region = StoreRegion.GLOBAL,
-                    auth = auth,
+                    auth = mergedAuth,
                     displayLabel = email.trim(),
-                    loginMethod = LoginMethod.EMAIL_OTP,
+                    loginMethod = method,
                 )
                 accountStore.save(account)
                 account
@@ -734,13 +755,53 @@ class SpatialStoreController(context: Context) {
                     globalEmailTicket = null
                     globalRiskControlHint = null
                     loginDialogRegion = null
-                    showBanner("全球区账号已登录：${account.displayLabel}", isError = false)
+                    val suffix = if (account.auth.hasCfSession) "（已启用 CF 海外节点兜底）" else ""
+                    showBanner("全球区账号已登录：${account.displayLabel}$suffix", isError = false)
                     refreshSelectedDetail()
                 }.onFailure { err ->
                     if (err is RiskControlException) {
                         globalRiskControlHint = err.message
                     }
-                    showBanner(err.message ?: "全球区登录失败，建议改用官方网页登录", isError = true)
+                    showBanner(err.message ?: "全球区登录失败，建议改用邮箱密码或官方网页登录", isError = true)
+                }
+            }
+        }
+    }
+
+    fun loginGlobalPassword(email: String, password: String) {
+        if (authBusy) return
+        authBusy = true
+        globalRiskControlHint = null
+        val existingCf = globalAccount?.auth?.cfSessionToken.orEmpty()
+        authWorker.execute {
+            val result = runCatching {
+                val cfg = currentConfig(StoreRegion.GLOBAL)
+                val rawAuth = client.loginGlobalPassword(email, password, cfg)
+                val mergedAuth = if (existingCf.isNotBlank()) rawAuth.copy(cfSessionToken = existingCf) else rawAuth
+                val account = SignedInAccount(
+                    region = StoreRegion.GLOBAL,
+                    auth = mergedAuth,
+                    displayLabel = email.trim(),
+                    loginMethod = LoginMethod.EMAIL_PASSWORD,
+                )
+                accountStore.save(account)
+                account
+            }
+            postMain {
+                authBusy = false
+                result.onSuccess { account ->
+                    globalAccount = account
+                    globalCodeSent = false
+                    globalEmailTicket = null
+                    globalRiskControlHint = null
+                    loginDialogRegion = null
+                    showBanner("全球区账号已通过密码登录：${account.displayLabel}", isError = false)
+                    refreshSelectedDetail()
+                }.onFailure { err ->
+                    if (err is RiskControlException) {
+                        globalRiskControlHint = err.message
+                    }
+                    showBanner(err.message ?: "全球区密码登录失败，请核对密码或改用官方网页登录", isError = true)
                 }
             }
         }
@@ -816,10 +877,16 @@ class SpatialStoreController(context: Context) {
     }
 
     fun completeWebSsoLogin(region: StoreRegion, auth: PicoAuth, displayLabel: String) {
+        val existingCf = if (region == StoreRegion.GLOBAL) globalAccount?.auth?.cfSessionToken.orEmpty() else ""
         authWorker.execute {
+            val mergedAuth = if (existingCf.isNotBlank() && !auth.hasCfSession) {
+                auth.copy(cfSessionToken = existingCf)
+            } else {
+                auth
+            }
             val account = SignedInAccount(
                 region = region,
-                auth = auth,
+                auth = mergedAuth,
                 displayLabel = displayLabel,
                 loginMethod = LoginMethod.OFFICIAL_WEB_SSO,
             )
@@ -837,6 +904,47 @@ class SpatialStoreController(context: Context) {
                 }
                 showBanner("${region.labelZh}已通过官方网页登录：$displayLabel", isError = false)
                 refreshSelectedDetail()
+            }
+        }
+    }
+
+    fun launchCfMirrorSync(item: PublicItem? = null) {
+        pendingCfRetryItem = item
+        val url = if (item != null) {
+            "${DualRegionProtocol.WEB_MIRROR_HOST}/detail?region=${item.region.wireName}&device=${activeDevice.code}&itemId=${item.itemId}&package=${item.packageName}"
+        } else {
+            "${DualRegionProtocol.WEB_MIRROR_HOST}/"
+        }
+        val intent = SsoWebLoginActivity.createCfSyncIntent(appContext, url, item?.itemId)
+        runCatching { appContext.startActivity(intent) }.onFailure { err ->
+            showBanner("无法打开 CF 节点登录窗口：${err.message}", isError = true)
+        }
+    }
+
+    fun completeCfSessionSync(cfSessionToken: String, displayLabel: String, retryItemId: String? = null) {
+        val existing = globalAccount
+        val retryItem = pendingCfRetryItem?.takeIf { retryItemId == null || it.itemId == retryItemId }
+        pendingCfRetryItem = null
+        authWorker.execute {
+            val mergedAuth = if (existing != null) {
+                existing.auth.copy(cfSessionToken = cfSessionToken)
+            } else {
+                PicoAuth(uid = "cf", region = StoreRegion.GLOBAL, cfSessionToken = cfSessionToken)
+            }
+            val updated = SignedInAccount(
+                region = StoreRegion.GLOBAL,
+                auth = mergedAuth,
+                displayLabel = existing?.displayLabel?.ifBlank { displayLabel } ?: displayLabel,
+                loginMethod = existing?.loginMethod ?: LoginMethod.CF_MIRROR_OTP,
+            )
+            runCatching { accountStore.save(updated) }
+            postMain {
+                globalAccount = updated
+                regionRestrictedPrompt = null
+                showBanner("已同步 pico.kanglives.top CF 海外节点会话，后续全球区遇 110004 将自动兜底", isError = false)
+                if (retryItem != null) {
+                    downloadAndInstall(retryItem)
+                }
             }
         }
     }
@@ -915,7 +1023,7 @@ class SpatialStoreController(context: Context) {
                     client.item(app.target, config, account.auth, useGlobalWebMirror = useMirror)
                 }.getOrNull()
                 val detail = loaded?.let {
-                    if (it.entitlementStatus == null) {
+                    if (it.entitlementStatus == null && account.auth.hasDirectCredentials) {
                         val owned = runCatching { client.downloadInfo(app.target, account.auth, config) }.isSuccess
                         it.copy(entitlementStatus = if (owned) 1 else 2)
                     } else {
@@ -993,6 +1101,7 @@ class SpatialStoreController(context: Context) {
                             item = error.item,
                             message = error.message ?: "PICO 全球区返回 110004 地区限制",
                             errorCode = error.errorCode,
+                            needsCfSession = error.needsCfSession,
                         )
                     }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
@@ -1077,6 +1186,7 @@ class SpatialStoreController(context: Context) {
                             item = error.item,
                             message = error.message ?: "PICO 全球区返回 110004 地区限制",
                             errorCode = error.errorCode,
+                            needsCfSession = error.needsCfSession,
                         )
                     }
                     showBanner("下载或安装失败：${error.message ?: "请稍后重试"}", isError = true)
@@ -1159,6 +1269,12 @@ class SpatialStoreController(context: Context) {
         openInSystemBrowser(url)
     }
 
+    fun launchCfSyncForRestrictedPrompt() {
+        val prompt = regionRestrictedPrompt ?: return
+        regionRestrictedPrompt = null
+        launchCfMirrorSync(prompt.item)
+    }
+
     fun openWebStorePurchase(detail: PublicItem) {
         val intent = StoreWebPurchaseActivity.createIntent(
             context = appContext,
@@ -1183,7 +1299,7 @@ class SpatialStoreController(context: Context) {
         val useMirror = useGlobalSearchMirror
         catalogWorker.execute {
             val loaded = runCatching { client.item(target, config, auth, useGlobalWebMirror = useMirror) }.getOrNull() ?: return@execute
-            val refreshed = if (loaded.entitlementStatus == null && auth != null && auth.isUsable) {
+            val refreshed = if (loaded.entitlementStatus == null && auth != null && auth.hasDirectCredentials) {
                 val owned = runCatching { client.downloadInfo(target, auth, config) }.isSuccess
                 loaded.copy(entitlementStatus = if (owned) 1 else 2)
             } else {

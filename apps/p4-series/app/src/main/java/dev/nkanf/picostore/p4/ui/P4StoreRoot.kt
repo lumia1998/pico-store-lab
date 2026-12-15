@@ -64,6 +64,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -1515,7 +1516,9 @@ private fun P4GlobalAccountCard(
     horizontalSplit: Boolean = false,
 ) {
     var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
     var emailCode by rememberSaveable { mutableStateOf("") }
+    var loginTab by rememberSaveable { mutableStateOf(0) } // 0 = Web SSO, 1 = Email+Password, 2 = Email OTP
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1543,6 +1546,7 @@ private fun P4GlobalAccountCard(
                     busy = controller.authBusy,
                     onVerify = { controller.verifyRegionAccount(StoreRegion.GLOBAL) },
                     onLogout = { controller.logout(StoreRegion.GLOBAL) },
+                    onSyncCf = { controller.launchCfMirrorSync() },
                 )
             } else {
                 controller.globalRiskControlHint?.let { hint ->
@@ -1570,77 +1574,130 @@ private fun P4GlobalAccountCard(
                     }
                 }
 
-                val emailSection: @Composable (Modifier) -> Unit = { mod ->
-                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("方式二：邮箱验证码直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        P4CompactInput(
-                            value = email,
-                            onValueChange = { email = it },
-                            placeholder = "PICO 全球账号注册邮箱",
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            P4CompactInput(
-                                value = emailCode,
-                                onValueChange = { emailCode = it.trim() },
-                                placeholder = "邮件验证码",
-                                modifier = Modifier.weight(1f),
+                // Clean 3-mode switcher: Web SSO (Recommended) / Password / Email OTP (Auto CF fallback)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(P4Palette.BgRoot)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("官方网页", "邮箱密码", "邮箱验证码").forEachIndexed { idx, label ->
+                        val active = loginTab == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) P4Palette.PrimarySurface else Color.Transparent)
+                                .clickable { loginTab = idx }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) P4Palette.PrimaryContent else P4Palette.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
                             )
-                            OutlinedButton(
-                                onClick = { controller.sendGlobalEmailCode(email) },
-                                enabled = !controller.authBusy && email.contains("@"),
+                        }
+                    }
+                }
+
+                when (loginTab) {
+                    0 -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("内置全球官方网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "支持邮箱/密码/验证码/滑块/第三方登录，不易触发风控，登录成功后自动保存全球区会话。",
+                                color = P4Palette.TextSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                            Button(
+                                onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
+                                enabled = !controller.authBusy,
                                 shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(38.dp),
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
                             ) {
-                                Text(if (controller.globalCodeSent) "重发" else "发验证码", fontSize = 12.sp)
+                                Text("打开全球区官方网页登录", fontSize = 12.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { controller.launchCfMirrorSync() },
+                                enabled = !controller.authBusy,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.fillMaxWidth().height(36.dp),
+                            ) {
+                                Text("或通过 CF 海外节点登录（免 110004）", fontSize = 12.sp)
                             }
                         }
-                        OutlinedButton(
-                            onClick = { controller.loginGlobalEmail(email, emailCode) },
-                            enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier.fillMaxWidth().height(38.dp),
-                        ) {
-                            Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区", fontSize = 12.5.sp)
+                    }
+                    1 -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("全球账号邮箱 + 密码直登", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            P4CompactInput(
+                                value = email,
+                                onValueChange = { email = it },
+                                placeholder = "PICO 全球账号注册邮箱",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            P4CompactInput(
+                                value = password,
+                                onValueChange = { password = it },
+                                placeholder = "账号登录密码",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                onClick = { controller.loginGlobalPassword(email, password) },
+                                enabled = !controller.authBusy && email.contains("@") && password.isNotEmpty(),
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                            ) {
+                                Text(if (controller.authBusy) "正在登录..." else "密码登录全球区", fontSize = 12.5.sp)
+                            }
                         }
                     }
-                }
-
-                val ssoSection: @Composable (Modifier) -> Unit = { mod ->
-                    Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("方式一：官方网页登录（推荐）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "支持邮箱/密码/验证码/滑块验证，不易触发风控，完成后自动保存全球区会话。",
-                            color = P4Palette.TextSecondary,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                        )
-                        Button(
-                            onClick = { controller.launchWebSsoLogin(StoreRegion.GLOBAL) },
-                            enabled = !controller.authBusy,
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier.fillMaxWidth().height(38.dp),
-                        ) {
-                            Text("打开全球区官方网页登录", fontSize = 12.5.sp)
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("邮箱验证码登录（风控自动切 CF 海外节点）", color = P4Palette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            P4CompactInput(
+                                value = email,
+                                onValueChange = { email = it },
+                                placeholder = "PICO 全球账号注册邮箱",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                P4CompactInput(
+                                    value = emailCode,
+                                    onValueChange = { emailCode = it.trim() },
+                                    placeholder = "邮件验证码",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(
+                                    onClick = { controller.sendGlobalEmailCode(email) },
+                                    enabled = !controller.authBusy && email.contains("@"),
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(38.dp),
+                                ) {
+                                    Text(if (controller.globalCodeSent) "重发" else "发验证码", fontSize = 12.sp)
+                                }
+                            }
+                            Button(
+                                onClick = { controller.loginGlobalEmail(email, emailCode) },
+                                enabled = !controller.authBusy && email.contains("@") && emailCode.isNotBlank(),
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                            ) {
+                                Text(if (controller.authBusy) "正在登录..." else "验证码登录全球区", fontSize = 12.5.sp)
+                            }
                         }
                     }
-                }
-
-                if (horizontalSplit) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        ssoSection(Modifier.weight(1f))
-                        emailSection(Modifier.weight(1.25f))
-                    }
-                } else {
-                    ssoSection(Modifier.fillMaxWidth())
-                    HorizontalDivider(color = P4Palette.BorderSubtle)
-                    emailSection(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -1648,21 +1705,43 @@ private fun P4GlobalAccountCard(
 }
 
 @Composable
-private fun P4SignedInBody(account: SignedInAccount, busy: Boolean, onVerify: () -> Unit, onLogout: () -> Unit) {
+private fun P4SignedInBody(
+    account: SignedInAccount,
+    busy: Boolean,
+    onVerify: () -> Unit,
+    onLogout: () -> Unit,
+    onSyncCf: (() -> Unit)? = null,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("账号标识：${account.displayLabel}", color = P4Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text("UID：${account.auth.uid}", color = P4Palette.TextSecondary, fontSize = 12.5.sp)
         Text("登录方式：${account.loginMethod.labelZh}", color = P4Palette.TextSecondary, fontSize = 12.sp)
+        if (account.region == StoreRegion.GLOBAL) {
+            Text(
+                text = if (account.auth.hasCfSession) {
+                    "CF 海外兜底：已同步（遇 110004 自动切 CF 拿官链）"
+                } else {
+                    "CF 海外兜底：未同步（大陆 IP 遇 110004 可点击下方同步）"
+                },
+                color = P4Palette.TextSecondary,
+                fontSize = 11.5.sp,
+            )
+        }
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onVerify, enabled = !busy, shape = RoundedCornerShape(9.dp)) { Text("验证会话状态") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onVerify, enabled = !busy, shape = RoundedCornerShape(9.dp)) { Text("验证会话", fontSize = 12.sp) }
+            if (account.region == StoreRegion.GLOBAL && onSyncCf != null) {
+                OutlinedButton(onClick = onSyncCf, enabled = !busy, shape = RoundedCornerShape(9.dp)) {
+                    Text(if (account.auth.hasCfSession) "更新 CF 会话" else "同步 CF 节点", fontSize = 12.sp)
+                }
+            }
             Button(
                 onClick = onLogout,
                 enabled = !busy,
                 shape = RoundedCornerShape(9.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = P4Palette.BgCardRaised, contentColor = P4Palette.StatusError),
             ) {
-                Text("退出${account.region.shortLabel}")
+                Text("退出", fontSize = 12.sp)
             }
         }
     }
@@ -1910,7 +1989,11 @@ private fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller:
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "全球区地区限制（${prompt.errorCode ?: 110004}）",
+                        text = if (prompt.needsCfSession) {
+                            "下载受限（${prompt.errorCode ?: 110004}）· 可切 CF 节点重试"
+                        } else {
+                            "下载失败 · 请从网页领取或下载"
+                        },
                         color = P4Palette.TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -1921,30 +2004,66 @@ private fun P4RegionRestrictedDialog(prompt: RegionRestrictedPrompt, controller:
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp,
                     )
-                    Button(
-                        onClick = { controller.openWebClaimForRestrictedPrompt() },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
-                    ) {
-                        Text("打开官方网页商店免费领取", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
+                    if (prompt.needsCfSession) {
+                        Button(
+                            onClick = { controller.launchCfSyncForRestrictedPrompt() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                        ) {
+                            Text("同步 CF 海外节点并自动重试（推荐）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { controller.openWebClaimForRestrictedPrompt() },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(38.dp),
+                            ) {
+                                Text("官方网页领取", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { controller.openMirrorWebForRestrictedPrompt() },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(38.dp),
+                            ) {
+                                Text("网页版下载", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { controller.dismissRegionRestrictedPrompt() },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(38.dp),
+                            ) {
+                                Text("关闭", fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        Button(
                             onClick = { controller.openMirrorWebForRestrictedPrompt() },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(38.dp),
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
                         ) {
-                            Text("前往 pico.kanglives.top", fontSize = 12.5.sp)
+                            Text("前往 pico.kanglives.top 网页下载", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        OutlinedButton(
-                            onClick = { controller.dismissRegionRestrictedPrompt() },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(38.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("关闭", fontSize = 12.5.sp)
+                            OutlinedButton(
+                                onClick = { controller.openWebClaimForRestrictedPrompt() },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(38.dp),
+                            ) {
+                                Text("官方网页商店领取", fontSize = 12.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { controller.dismissRegionRestrictedPrompt() },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(38.dp),
+                            ) {
+                                Text("关闭", fontSize = 12.5.sp)
+                            }
                         }
                     }
                 }

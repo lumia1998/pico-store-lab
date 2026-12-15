@@ -45,6 +45,9 @@ class SsoWebLoginActivity : ComponentActivity() {
     private var statusView: TextView? = null
     private lateinit var region: StoreRegion
     private lateinit var config: StoreConfig
+    private var cfSyncMode: Boolean = false
+    private var cfSyncStartUrl: String? = null
+    private var cfSyncRetryItemId: String? = null
 
     private val cookiePollTask = object : Runnable {
         override fun run() {
@@ -59,10 +62,15 @@ class SsoWebLoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         region = StoreRegion.fromWireName(intent.getStringExtra(EXTRA_REGION))
         config = StoreConfig.forRegion(region)
+        cfSyncStartUrl = intent.getStringExtra(EXTRA_CF_SYNC_URL)?.takeIf { it.startsWith("https://") }
+        cfSyncMode = cfSyncStartUrl != null
+        cfSyncRetryItemId = intent.getStringExtra(EXTRA_CF_RETRY_ITEM_ID)
 
         val cookieManager = CookieManager.getInstance()
-        cookieManager.removeAllCookies(null)
-        cookieManager.flush()
+        if (!cfSyncMode) {
+            cookieManager.removeAllCookies(null)
+            cookieManager.flush()
+        }
 
         val dp = resources.displayMetrics.density
         fun dpPx(v: Int): Int = (v * dp).toInt()
@@ -91,10 +99,10 @@ class SsoWebLoginActivity : ComponentActivity() {
         }
 
         val title = TextView(this).apply {
-            text = if (region == StoreRegion.CN) {
-                "中国区 PICO 官方网页登录"
-            } else {
-                "全球区 PICO 官方网页登录"
+            text = when {
+                cfSyncMode -> "pico.kanglives.top · CF 海外节点登录与领取"
+                region == StoreRegion.CN -> "中国区 PICO 官方网页登录"
+                else -> "全球区 PICO 官方网页登录"
             }
             setTextColor(Color.parseColor("#F0F2F5"))
             setTypeface(null, Typeface.BOLD)
@@ -161,7 +169,11 @@ class SsoWebLoginActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    status.text = "支持短信 / 密码 / 滑块验证，登录成功后自动保存并返回商店"
+                    status.text = if (cfSyncMode) {
+                        "请在此登录全球邮箱，检测 CF 会话成功后将自动返回并重试下载"
+                    } else {
+                        "支持短信 / 密码 / 滑块验证，登录成功后自动保存并返回商店"
+                    }
                     checkCapturedCookies()
                 }
             }
@@ -173,13 +185,40 @@ class SsoWebLoginActivity : ComponentActivity() {
         root.addView(wv)
         setContentView(root)
 
-        wv.loadUrl(DualRegionProtocol.ssoLoginStartUrl(config))
+        wv.loadUrl(cfSyncStartUrl ?: DualRegionProtocol.ssoLoginStartUrl(config))
         mainHandler.postDelayed(cookiePollTask, 1500L)
     }
 
     private fun checkCapturedCookies() {
         if (!capturing.compareAndSet(false, true)) return
         val cm = CookieManager.getInstance()
+        if (cfSyncMode) {
+            val cfCookies = DualRegionProtocol.parseCookieHeaderString(cm.getCookie(DualRegionProtocol.WEB_MIRROR_HOST))
+            val pslSession = cfCookies[DualRegionProtocol.CF_SESSION_COOKIE].orEmpty()
+            if (pslSession.isBlank()) {
+                capturing.set(false)
+                return
+            }
+            statusView?.text = "已捕获 CF 加速节点会话，正在验证..."
+            worker.execute {
+                val probe = PicoAuth(uid = "cf", region = StoreRegion.GLOBAL, cfSessionToken = pslSession)
+                val verified = runCatching { DualRegionClient().verifyAccount(probe, config) }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    verified.onSuccess { info ->
+                        (application as? P4StoreApplication)?.storeController?.completeCfSessionSync(
+                            cfSessionToken = pslSession,
+                            displayLabel = info.displayName,
+                            retryItemId = cfSyncRetryItemId,
+                        )
+                        finish()
+                    }.onFailure {
+                        capturing.set(false)
+                    }
+                }
+            }
+            return
+        }
         // Read .picovr.com first and .picoxr.com last so .picoxr.com session cookies win on overlap.
         val domains = if (region == StoreRegion.CN) {
             listOf("https://matrix-cn.picovr.com", "https://appstore-cn.picoxr.com", "https://store.picoxr.com", "https://sso.picoxr.com")
@@ -228,10 +267,19 @@ class SsoWebLoginActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_REGION = "extra_region"
+        private const val EXTRA_CF_SYNC_URL = "extra_cf_sync_url"
+        private const val EXTRA_CF_RETRY_ITEM_ID = "extra_cf_retry_item_id"
 
         fun createIntent(context: Context, region: StoreRegion): Intent =
             Intent(context, SsoWebLoginActivity::class.java)
                 .putExtra(EXTRA_REGION, region.wireName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        fun createCfSyncIntent(context: Context, startUrl: String, retryItemId: String? = null): Intent =
+            Intent(context, SsoWebLoginActivity::class.java)
+                .putExtra(EXTRA_REGION, StoreRegion.GLOBAL.wireName)
+                .putExtra(EXTRA_CF_SYNC_URL, startUrl)
+                .apply { if (!retryItemId.isNullOrBlank()) putExtra(EXTRA_CF_RETRY_ITEM_ID, retryItemId) }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

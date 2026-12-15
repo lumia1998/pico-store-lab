@@ -37,7 +37,7 @@ object DualRegionProtocol {
         put("Content-Type", "application/json")
         put("Locale", config.language)
         if (auth != null) {
-            require(auth.isUsable) { "authenticated PICO session required" }
+            require(auth.hasDirectCredentials) { "authenticated PICO session required" }
             if (auth.token.isNotEmpty()) put("X-Tt-Token", auth.token)
             if (auth.cookies.isNotEmpty()) {
                 put("Cookie", auth.cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" })
@@ -138,6 +138,131 @@ object DualRegionProtocol {
     }
 
     const val WEB_MIRROR_HOST = "https://pico.kanglives.top"
+    const val CF_SESSION_COOKIE = "psl_session"
+
+    fun cfSendGlobalEmailCodeRequest(email: String): RequestSpec {
+        require(Regex("^\\S+@\\S+\\.\\S+$").matches(email.trim())) { "请输入有效的邮箱地址" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/account/send-code",
+            method = "POST",
+            headers = mapOf(
+                "Content-Type" to "application/json",
+                "Accept" to "application/json",
+                "Origin" to WEB_MIRROR_HOST,
+                "User-Agent" to "PicoStoreVR/0.1.7",
+            ),
+            body = JSONObject().put("email", email.trim()).toString(),
+            timeoutMs = 15_000,
+        )
+    }
+
+    fun cfLoginGlobalEmailRequest(email: String, code: String): RequestSpec {
+        require(Regex("^\\S+@\\S+\\.\\S+$").matches(email.trim())) { "请输入有效的邮箱地址" }
+        require(code.trim().isNotBlank()) { "请输入邮箱验证码" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/account/login",
+            method = "POST",
+            headers = mapOf(
+                "Content-Type" to "application/json",
+                "Accept" to "application/json",
+                "Origin" to WEB_MIRROR_HOST,
+                "User-Agent" to "PicoStoreVR/0.1.7",
+            ),
+            body = JSONObject().put("email", email.trim()).put("code", code.trim()).toString(),
+            timeoutMs = 15_000,
+        )
+    }
+
+    fun cfSessionStatusRequest(cfSessionToken: String): RequestSpec = RequestSpec(
+        url = "$WEB_MIRROR_HOST/api/account/session",
+        method = "GET",
+        headers = mapOf(
+            "Accept" to "application/json",
+            "Cookie" to "$CF_SESSION_COOKIE=$cfSessionToken",
+            "User-Agent" to "PicoStoreVR/0.1.7",
+        ),
+        timeoutMs = 12_000,
+    )
+
+    fun cfAcquireDownloadRequest(target: StoreTarget, config: StoreConfig, cfSessionToken: String): RequestSpec {
+        require(cfSessionToken.isNotBlank()) { "CF session required" }
+        return RequestSpec(
+            url = "$WEB_MIRROR_HOST/api/download/acquire",
+            method = "POST",
+            headers = mapOf(
+                "Content-Type" to "application/json",
+                "Accept" to "application/json",
+                "Origin" to WEB_MIRROR_HOST,
+                "Cookie" to "$CF_SESSION_COOKIE=$cfSessionToken",
+                "User-Agent" to "PicoStoreVR/0.1.7",
+            ),
+            body = JSONObject()
+                .put("region", config.region.wireName)
+                .put("device", config.deviceName)
+                .put("itemId", target.itemId)
+                .put("packageName", target.packageName)
+                .toString(),
+            timeoutMs = 20_000,
+        )
+    }
+
+    fun parseCfDownloadMetadata(text: String, target: StoreTarget): DownloadInfo {
+        val root = JSONObject(text)
+        if (!root.optBoolean("available", false)) {
+            val errCode = root.optString("error").ifBlank { "cf_unavailable" }
+            throw StoreApiException("CF 加速节点暂无法获取下载信息（$errCode）")
+        }
+        val itemId = root.opt("itemId")?.toString().orEmpty()
+        val packageName = root.optString("packageName")
+        if (itemId != target.itemId || packageName != target.packageName) {
+            throw StoreApiException("CF 节点返回了不匹配的应用安装包信息")
+        }
+        val versionCode = root.optLong("versionCode", -1L)
+        val size = root.optLong("size", -1L)
+        val md5 = root.optString("md5")
+        val directUrl = root.optString("directUrl")
+        if (versionCode <= 0L || size <= 0L || !Regex("^[a-fA-F0-9]{32}$").matches(md5) || !directUrl.startsWith("https://")) {
+            throw StoreApiException("CF 节点未返回完整的官方 PICO CDN 下载链接")
+        }
+        return DownloadInfo(
+            itemId = target.itemId,
+            packageName = target.packageName,
+            versionCode = versionCode,
+            version = root.optString("version"),
+            size = size,
+            md5 = md5.lowercase(),
+            url = directUrl,
+        )
+    }
+
+    fun globalPasswordLoginRequest(email: String, password: String, config: StoreConfig): RequestSpec {
+        require(config.region == StoreRegion.GLOBAL) { "password login is for the Global region" }
+        require(Regex("^\\S+@\\S+\\.\\S+$").matches(email.trim())) { "请输入有效的邮箱地址" }
+        require(password.isNotEmpty()) { "请输入登录密码" }
+        val query = formBody(
+            linkedMapOf(
+                "multi_login" to "1",
+                "account_sdk_source" to "app",
+                "passport-sdk-version" to "30490",
+                "aid" to config.passportAid,
+                "device_platform" to config.devicePlatform,
+            ),
+        )
+        val fields = linkedMapOf(
+            "email" to encodeAccountField(email.trim()),
+            "password" to encodeAccountField(password),
+            "mix_mode" to "1",
+        )
+        return RequestSpec(
+            url = "${config.accountHost.trimEnd('/')}/passport/user/login/?$query",
+            method = "POST",
+            headers = mapOf(
+                "Content-Type" to "application/x-www-form-urlencoded",
+                "Accept" to "application/json, text/plain, */*",
+            ),
+            body = formBody(fields),
+        )
+    }
 
     fun webMirrorCatalogRequest(config: StoreConfig): RequestSpec {
         val query = linkedMapOf(
@@ -731,11 +856,12 @@ object DualRegionProtocol {
             )
         }
         return when (errorCode) {
-            1009, 1202 -> StoreApiException("邮箱验证码错误或已过期（$errorCode）$descSuffix", errorCode)
-            1031 -> StoreApiException("邮箱地址格式无效（$errorCode）$descSuffix", errorCode)
-            1005, 1011 -> StoreApiException("未找到该全球区邮箱账号（$errorCode），如使用 Google/第三方或密码登录请改用官方网页登录", errorCode)
+            1009 -> StoreApiException("邮箱、密码或验证码不正确（1009）$descSuffix", errorCode)
+            1202 -> StoreApiException("邮箱验证码错误或已过期（1202）$descSuffix", errorCode)
+            1031 -> StoreApiException("邮箱地址格式无效（1031）$descSuffix", errorCode)
+            1005, 1011 -> StoreApiException("未找到该全球区邮箱账号（$errorCode），如使用第三方账号登录请改用官方网页登录", errorCode)
             else -> RiskControlException(
-                "全球区邮箱直登失败（错误码 $errorCode$descSuffix），建议点击下方「打开全球区官方网页登录」。",
+                "全球区直登失败（错误码 $errorCode$descSuffix），建议尝试密码登录或点击下方「打开全球区官方网页登录」。",
                 errorCode,
             )
         }

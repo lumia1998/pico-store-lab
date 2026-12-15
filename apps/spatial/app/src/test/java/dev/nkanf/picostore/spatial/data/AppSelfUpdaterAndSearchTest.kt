@@ -354,7 +354,7 @@ class AppSelfUpdaterAndSearchTest {
         val err = runCatching { exhaustedClient.entitledDownloadInfo(target, auth, cfg, useGlobalWebMirror = true) }.exceptionOrNull()
         assertTrue(err is RegionOfferRestrictedException)
         assertEquals(110004, (err as StoreApiException).errorCode)
-        assertTrue(err.message.orEmpty().contains("网页商店领取"))
+        assertTrue((err as RegionOfferRestrictedException).needsCfSession)
         assertTrue(err.message.orEmpty().contains("pico.kanglives.top"))
 
         var authClaimCalls = 0
@@ -436,6 +436,82 @@ class AppSelfUpdaterAndSearchTest {
         val page = client.search("SomeSideloadedTool", StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO), useGlobalWebMirror = true)
         assertTrue(page.items.isEmpty())
         assertEquals(0, directSearchCalls)
+    }
+
+    @Test
+    fun global110004FallsBackAutomaticallyToCfAcquireAndReturnsDirectPicoCdnUrl() {
+        val target = StoreTarget("7288745304105664518", "com.vrchat.android", "VRChat")
+        val cfg = StoreConfig.forRegion(StoreRegion.GLOBAL, PicoDevice.PICO_4_PRO)
+        val authWithCf = PicoAuth(uid = "88888", token = "us-tok", region = StoreRegion.GLOBAL, cfSessionToken = "psl_tok_abc")
+        val jpyMirrorItem = """{"itemId":"7288745304105664518","packageName":"com.vrchat.android","name":"VRChat","versionCode":976200,"price":"0","currency":"JPY","offerExists":true}"""
+        val cfAcquireResp = """{"available":true,"itemId":"7288745304105664518","packageName":"com.vrchat.android","name":"VRChat","versionCode":976200,"version":"2026.4.2","size":382730240,"md5":"0123456789abcdef0123456789abcdef","directUrl":"https://cdn-us.picovr.com/vrchat-direct.apk","downloadUrl":"/api/download?itemId=7288745304105664518"}"""
+
+        var cfCookieSent = ""
+        var cfOriginSent = ""
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/api/app/v1/item/info") -> throw IOException("China IP geo-blocked")
+                    req.url.startsWith("${DualRegionProtocol.WEB_MIRROR_HOST}/api/item") -> StoreResponse(200, jpyMirrorItem)
+                    req.url.contains("/api/app/v1/item/price") -> StoreResponse(200, """{"code":110004,"msg":"no offer in this region"}""")
+                    req.url.contains("/api/app/v1/download/info") -> StoreResponse(200, """{"code":110001,"msg":"has no entitlement"}""")
+                    req.url == "${DualRegionProtocol.WEB_MIRROR_HOST}/api/download/acquire" -> {
+                        cfCookieSent = req.headers["Cookie"].orEmpty()
+                        cfOriginSent = req.headers["Origin"].orEmpty()
+                        StoreResponse(200, cfAcquireResp)
+                    }
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val info = client.entitledDownloadInfo(target, authWithCf, cfg, useGlobalWebMirror = true)
+        assertEquals("psl_session=psl_tok_abc", cfCookieSent)
+        assertEquals(DualRegionProtocol.WEB_MIRROR_HOST, cfOriginSent)
+        assertEquals("https://cdn-us.picovr.com/vrchat-direct.apk", info.url)
+        assertEquals(382730240L, info.size)
+    }
+
+    @Test
+    fun globalPasswordLoginAndCfEmailFallbackWorkCleanly() {
+        val client = DualRegionClient(
+            StoreTransport { req, _ ->
+                when {
+                    req.url.contains("/passport/user/login/") -> {
+                        assertTrue(req.body.contains("email="))
+                        assertTrue(req.body.contains("password="))
+                        assertTrue(req.body.contains("mix_mode=1"))
+                        StoreResponse(
+                            200,
+                            """{"message":"success","data":{"user_id_str":"990011"}}""",
+                            mapOf("x-tt-token" to listOf("pwd-tok")),
+                        )
+                    }
+                    req.url.contains("/passport/email/send_code/") -> StoreResponse(
+                        200,
+                        """{"message":"error","data":{"error_code":1105,"description":"captcha required","captcha":"xyz"}}""",
+                    )
+                    req.url == "${DualRegionProtocol.WEB_MIRROR_HOST}/api/account/send-code" -> StoreResponse(
+                        200,
+                        """{"sent":true,"region":"global"}""",
+                    )
+                    req.url == "${DualRegionProtocol.WEB_MIRROR_HOST}/api/account/login" -> StoreResponse(
+                        200,
+                        """{"authenticated":true,"region":"global","email":"user@example.com"}""",
+                        mapOf("Set-Cookie" to listOf("psl_session=cf_session_xyz; Path=/; HttpOnly")),
+                    )
+                    else -> throw AssertionError("Unexpected URL: ${req.url}")
+                }
+            },
+        )
+        val pwdAuth = client.loginGlobalPassword("user@example.com", "Secret123!")
+        assertEquals("990011", pwdAuth.uid)
+        assertEquals("pwd-tok", pwdAuth.token)
+
+        val cfTicket = client.sendGlobalEmailCode("user@example.com", allowCfFallback = true)
+        assertTrue(cfTicket.viaCfMirror)
+        val cfAuth = client.loginGlobalEmail("user@example.com", "654321", ticket = cfTicket, allowCfFallback = true)
+        assertEquals("cf_session_xyz", cfAuth.cfSessionToken)
+        assertTrue(cfAuth.hasCfSession)
     }
 
     private fun fakeConn(url: String, body: ByteArray, status: Int = 200): HttpURLConnection =

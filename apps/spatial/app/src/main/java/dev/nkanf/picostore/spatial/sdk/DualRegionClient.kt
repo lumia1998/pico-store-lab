@@ -97,7 +97,7 @@ class DualRegionClient(
                 return mirrored
             }
         }
-        val usableAuth = auth?.takeIf { it.isUsable }
+        val usableAuth = auth?.takeIf { it.hasDirectCredentials }
         if (usableAuth != null) {
             val authed = runCatching {
                 DualRegionProtocol.parseSearchResults(
@@ -120,7 +120,7 @@ class DualRegionClient(
         size: Int = 40,
         auth: PicoAuth? = null,
     ): SectionPage {
-        val usableAuth = auth?.takeIf { it.isUsable }
+        val usableAuth = auth?.takeIf { it.hasDirectCredentials }
         if (usableAuth != null) {
             val authed = runCatching {
                 DualRegionProtocol.parseSectionPage(
@@ -182,7 +182,7 @@ class DualRegionClient(
         auth: PicoAuth? = null,
         useGlobalWebMirror: Boolean = true,
     ): PublicItem {
-        val usableAuth = auth?.takeIf { it.isUsable }
+        val usableAuth = auth?.takeIf { it.hasDirectCredentials }
         if (config.region == StoreRegion.GLOBAL && useGlobalWebMirror) {
             if (usableAuth != null) {
                 // Prefer direct authenticated lookup first so real entitlementStatus is preserved.
@@ -352,6 +352,27 @@ class DualRegionClient(
             target,
         )
 
+    fun cfEntitledDownloadInfo(
+        target: StoreTarget,
+        config: StoreConfig,
+        cfSessionToken: String,
+    ): DownloadInfo {
+        var lastErr: Throwable? = null
+        for (cfg in candidateConfigsForDownload(config)) {
+            val result = runCatching {
+                val resp = transport.execute(
+                    DualRegionProtocol.cfAcquireDownloadRequest(target, cfg, cfSessionToken),
+                    1,
+                )
+                DualRegionProtocol.parseCfDownloadMetadata(resp.body, target)
+            }
+            val info = result.getOrNull()
+            if (info != null) return info
+            lastErr = result.exceptionOrNull()
+        }
+        throw lastErr ?: StoreApiException("CF 加速节点暂无法获取该应用的官方下载链接")
+    }
+
     fun entitledDownloadInfo(
         target: StoreTarget,
         auth: PicoAuth,
@@ -359,27 +380,86 @@ class DualRegionClient(
         fallbackItem: PublicItem? = null,
         useGlobalWebMirror: Boolean = true,
     ): DownloadInfo {
-        // Direct download/info first: if already owned (free or paid), get PICO CDN URL immediately
-        // even when item/info is geo-blocked on China IPs.
-        val directInfo = tryDownloadInfoWithFallback(target, auth, config)
-        if (directInfo != null) return directInfo
+        var current: PublicItem? = fallbackItem
+        var primaryError: Throwable? = null
 
-        val current = resolveItemWithFallback(target, auth, config, fallbackItem, useGlobalWebMirror)
-            ?: throw StoreApiException("无法获取应用权益信息，请稍后重试")
-        if (current.offerExists == false) {
-            throw StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
+        // Stage 1: Official direct PICO flow (download/info -> free claim -> download/info)
+        if (auth.hasDirectCredentials) {
+            val directInfo = tryDownloadInfoWithFallback(target, auth, config)
+            if (directInfo != null) return directInfo
+
+            current = resolveItemWithFallback(target, auth, config, fallbackItem, useGlobalWebMirror)
+            if (current != null) {
+                if (current.offerExists == false) {
+                    primaryError = StoreApiException("当前账号地区无法获取该应用（无可用发行报价）")
+                } else if (!current.isFree) {
+                    primaryError = StoreApiException("该应用为付费应用且尚未入库，请先在官方网页商店购买后再下载")
+                } else {
+                    val acquisitionError = acquireFreeWithFallbacks(current, auth, config)
+                    repeat(3) { attempt ->
+                        val info = tryDownloadInfoWithFallback(target, auth, config)
+                        if (info != null) return info
+                        if (attempt < 2) Thread.sleep(450)
+                    }
+                    primaryError = acquisitionError ?: runCatching {
+                        downloadInfo(target, auth, candidateConfigsForDownload(config).last())
+                    }.exceptionOrNull()
+                }
+            } else {
+                primaryError = StoreApiException("无法获取应用权益信息，请稍后重试")
+            }
         }
-        if (!current.isFree) {
-            throw StoreApiException("该应用为付费应用且尚未入库，请先在官方网页商店购买后再下载")
+
+        // Stage 2: Automatic pico.kanglives.top CF overseas edge fallback (returns direct PICO CDN URL; zero APK traffic via CF)
+        val canTryCf = config.region == StoreRegion.GLOBAL && useGlobalWebMirror && auth.hasCfSession
+        if (canTryCf) {
+            val cfResult = runCatching { cfEntitledDownloadInfo(target, config, auth.cfSessionToken) }
+            cfResult.getOrNull()?.let { return it }
+            val cfErr = cfResult.exceptionOrNull()
+            if (primaryError == null) primaryError = cfErr
         }
-        val acquisitionError = acquireFreeWithFallbacks(current, auth, config)
-        repeat(3) { attempt ->
-            val info = tryDownloadInfoWithFallback(target, auth, config)
-            if (info != null) return info
-            if (attempt < 2) Thread.sleep(450)
+
+        // Stage 3: Final failure -> if Global region/110004/CF failure, surface actionable recovery dialog
+        val err = primaryError
+        val apiCode = (err as? StoreApiException)?.errorCode
+        val isAuthFailure = apiCode == 10006 || apiCode == 10005 || apiCode == 10001
+        if (err is RegionOfferRestrictedException) {
+            if (!auth.hasCfSession) {
+                throw RegionOfferRestrictedException(
+                    item = err.item,
+                    message = "官方直连免费入库失败（错误码 ${err.errorCode ?: 110004}），且当前尚未同步 pico.kanglives.top CF 节点会话。" +
+                        "可点击「同步 CF 节点并重试」自动走海外节点获取官方直链，或直接前往网页领取下载。",
+                    errorCode = err.errorCode,
+                    needsCfSession = true,
+                    cause = err,
+                )
+            }
+            throw RegionOfferRestrictedException(
+                item = err.item,
+                message = "官方直连与 pico.kanglives.top CF 节点均未能自动完成入库/取链（错误码 ${err.errorCode ?: 110004}），请直接前往网页领取或下载。",
+                errorCode = err.errorCode,
+                needsCfSession = false,
+                cause = err,
+            )
         }
-        if (acquisitionError != null) throw acquisitionError
-        return downloadInfo(target, auth, candidateConfigsForDownload(config).last())
+        if (config.region == StoreRegion.GLOBAL && !isAuthFailure && current != null && current.isFree) {
+            throw RegionOfferRestrictedException(
+                item = current,
+                message = buildString {
+                    append("下载失败：${err?.message ?: "无法从官方与 CF 节点获取下载链接"}。")
+                    if (!auth.hasCfSession) {
+                        append("可先同步 pico.kanglives.top CF 海外节点会话重试，或直接前往网页领取/下载。")
+                    } else {
+                        append("已自动尝试官方直连与 pico.kanglives.top CF 节点仍失败，请直接从网页领取或下载。")
+                    }
+                },
+                errorCode = apiCode,
+                needsCfSession = !auth.hasCfSession,
+                cause = err,
+            )
+        }
+        if (err != null) throw err
+        throw StoreApiException("无法获取应用下载链接，请稍后重试")
     }
 
     private companion object {
@@ -402,10 +482,31 @@ class DualRegionClient(
         )
     }
 
-    fun sendGlobalEmailCode(email: String, config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL)): GlobalEmailTicket {
-        val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("send-code", email, null, config), 1)
-        parseMatrixAccountData(response.body)
-        return GlobalEmailTicket(cookies = response.setCookies())
+    fun sendGlobalEmailCode(
+        email: String,
+        config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL),
+        allowCfFallback: Boolean = true,
+    ): GlobalEmailTicket {
+        val direct = runCatching {
+            val response = transport.execute(DualRegionProtocol.globalEmailAccountRequest("send-code", email, null, config), 1)
+            parseMatrixAccountData(response.body)
+            GlobalEmailTicket(cookies = response.setCookies(), viaCfMirror = false)
+        }
+        direct.getOrNull()?.let { return it }
+        val directErr = direct.exceptionOrNull()
+        val code = (directErr as? StoreApiException)?.errorCode
+        if (allowCfFallback && code != 1031) {
+            val cfResult = runCatching {
+                val resp = transport.execute(DualRegionProtocol.cfSendGlobalEmailCodeRequest(email), 1)
+                val root = JSONObject(resp.body)
+                if (!root.optBoolean("sent", false)) {
+                    throw StoreApiException("CF 节点发码失败：${root.optString("error")}")
+                }
+                GlobalEmailTicket(cookies = resp.setCookies(), viaCfMirror = true)
+            }
+            cfResult.getOrNull()?.let { return it }
+        }
+        throw directErr ?: StoreApiException("全球区验证码发送失败")
     }
 
     fun loginGlobalEmail(
@@ -413,14 +514,70 @@ class DualRegionClient(
         code: String,
         config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL),
         ticket: GlobalEmailTicket? = null,
+        allowCfFallback: Boolean = true,
+    ): PicoAuth {
+        if (ticket?.viaCfMirror == true) {
+            return loginGlobalEmailViaCf(email, code)
+        }
+        val direct = runCatching {
+            val response = transport.execute(
+                DualRegionProtocol.globalEmailAccountRequest("login", email, code, config, cookies = ticket?.cookies.orEmpty()),
+                1,
+            )
+            parseGlobalDirectAuth(response, config, ticket?.cookies.orEmpty())
+        }
+        direct.getOrNull()?.let { return it }
+        val directErr = direct.exceptionOrNull()
+        val errCode = (directErr as? StoreApiException)?.errorCode
+        if (allowCfFallback && errCode != 1009 && errCode != 1202 && errCode != 1031) {
+            val cfAuth = runCatching { loginGlobalEmailViaCf(email, code) }.getOrNull()
+            if (cfAuth != null) return cfAuth
+        }
+        throw directErr ?: StoreApiException("全球区验证码登录失败")
+    }
+
+    private fun loginGlobalEmailViaCf(email: String, code: String): PicoAuth {
+        val resp = transport.execute(DualRegionProtocol.cfLoginGlobalEmailRequest(email, code), 1)
+        val root = runCatching { JSONObject(resp.body) }.getOrElse {
+            throw StoreApiException("CF 节点登录响应异常，请改用密码登录或官方网页登录")
+        }
+        if (!root.optBoolean("authenticated", false)) {
+            val err = root.optString("error").ifBlank { "account_rejected" }
+            throw StoreApiException("CF 节点验证失败（$err），请核对验证码或改用密码/官方网页登录")
+        }
+        val pslSession = resp.setCookies()[DualRegionProtocol.CF_SESSION_COOKIE].orEmpty()
+        if (pslSession.isBlank()) {
+            throw StoreApiException("CF 节点未返回有效会话凭据")
+        }
+        return PicoAuth(
+            uid = "cf",
+            token = "",
+            cookies = emptyMap(),
+            region = StoreRegion.GLOBAL,
+            cfSessionToken = pslSession,
+        )
+    }
+
+    fun loginGlobalPassword(
+        email: String,
+        password: String,
+        config: StoreConfig = StoreConfig.forRegion(StoreRegion.GLOBAL),
     ): PicoAuth {
         val response = transport.execute(
-            DualRegionProtocol.globalEmailAccountRequest("login", email, code, config, cookies = ticket?.cookies.orEmpty()),
+            DualRegionProtocol.globalPasswordLoginRequest(email, password, config),
             1,
         )
+        return parseGlobalDirectAuth(response, config)
+    }
+
+    private fun parseGlobalDirectAuth(
+        response: StoreResponse,
+        config: StoreConfig,
+        seedCookies: Map<String, String> = emptyMap(),
+    ): PicoAuth {
         val data = parseMatrixAccountData(response.body)
         val cookies = linkedMapOf<String, String>()
-        ticket?.cookies?.let(cookies::putAll)
+        cookies.putAll(seedCookies)
         cookies.putAll(response.setCookies())
         val persisted = DualRegionProtocol.extractPersistableCookies(cookies).ifEmpty { cookies }
         val uid = data.optString("user_id_str").ifBlank { data.opt("user_id")?.toString() ?: "0" }
@@ -430,7 +587,7 @@ class DualRegionClient(
             cookies = persisted,
             region = StoreRegion.GLOBAL,
         )
-        if (!candidate.isUsable) throw StoreApiException("全球区登录未返回有效会话凭据，请改用官方网页登录")
+        if (!candidate.hasDirectCredentials) throw StoreApiException("全球区登录未返回有效会话凭据，请改用官方网页登录")
         if (candidate.uid == "0" || candidate.uid.isBlank()) {
             val verified = runCatching { verifyAccount(candidate, config) }.getOrNull()
             if (verified != null) return candidate.copy(uid = verified.uid, token = candidate.token.ifBlank { verified.token })
@@ -519,6 +676,15 @@ class DualRegionClient(
     }
 
     fun verifyAccount(auth: PicoAuth, config: StoreConfig): VerifiedAccountInfo {
+        if (!auth.hasDirectCredentials && auth.hasCfSession) {
+            val resp = transport.execute(DualRegionProtocol.cfSessionStatusRequest(auth.cfSessionToken), 1)
+            val root = JSONObject(resp.body)
+            val regionObj = root.optJSONObject("regions")?.optJSONObject(config.region.wireName)
+            val ok = regionObj?.optBoolean("authenticated", false) == true
+            if (!ok) throw StoreApiException("CF 加速节点会话已失效，请重新登录")
+            val label = regionObj.optString("label").ifBlank { "CF 全球会话" }
+            return VerifiedAccountInfo(uid = "cf", displayName = label)
+        }
         val response = transport.execute(DualRegionProtocol.accountInfoRequest(auth, config), 2)
         val info = DualRegionProtocol.parseAccountInfo(response.body)
         val token = response.header("x-tt-token")

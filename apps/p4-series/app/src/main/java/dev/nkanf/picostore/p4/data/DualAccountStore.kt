@@ -16,6 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 enum class LoginMethod(val labelZh: String) {
     EMAIL_OTP("邮箱验证码"),
+    EMAIL_PASSWORD("邮箱密码登录"),
+    CF_MIRROR_OTP("CF 节点邮箱验证"),
     SMS_OTP("短信验证码"),
     OFFICIAL_WEB_SSO("官方网页登录");
 
@@ -112,6 +114,7 @@ class DualAccountStore(context: Context) {
                 .put("uid", account.auth.uid)
                 .put("token", account.auth.token)
                 .put("cookies", cookiesObj)
+                .put("cfSessionToken", account.auth.cfSessionToken)
                 .put("displayLabel", account.displayLabel)
                 .put("loginMethod", account.loginMethod.name)
                 .put("savedAt", account.savedAtEpochMs)
@@ -133,6 +136,7 @@ class DualAccountStore(context: Context) {
                 token = root.optString("token", ""),
                 cookies = cookies,
                 region = expectedRegion,
+                cfSessionToken = root.optString("cfSessionToken", ""),
             )
             if (!auth.isUsable) return null
             return SignedInAccount(

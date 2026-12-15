@@ -144,8 +144,11 @@ data class PicoAuth(
     val token: String = "",
     val cookies: Map<String, String> = emptyMap(),
     val region: StoreRegion = StoreRegion.GLOBAL,
+    val cfSessionToken: String = "",
 ) {
-    val isUsable: Boolean get() = token.isNotEmpty() || cookies.isNotEmpty()
+    val hasDirectCredentials: Boolean get() = token.isNotEmpty() || cookies.isNotEmpty()
+    val hasCfSession: Boolean get() = cfSessionToken.isNotBlank()
+    val isUsable: Boolean get() = hasDirectCredentials || hasCfSession
 }
 
 data class PublicItem(
@@ -224,6 +227,7 @@ data class CnSmsTicket(
 
 data class GlobalEmailTicket(
     val cookies: Map<String, String> = emptyMap(),
+    val viaCfMirror: Boolean = false,
 )
 
 data class VerifiedAccountInfo(
@@ -247,6 +251,7 @@ class RegionOfferRestrictedException(
     val item: PublicItem,
     message: String,
     errorCode: Int? = 110004,
+    val needsCfSession: Boolean = false,
     cause: Throwable? = null,
 ) : StoreApiException(message, errorCode, cause)
 
