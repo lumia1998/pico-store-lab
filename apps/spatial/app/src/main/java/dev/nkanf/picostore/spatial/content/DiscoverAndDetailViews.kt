@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +69,9 @@ import java.util.Locale
 
 @Composable
 fun DiscoverView(controller: SpatialStoreController) {
-    val visibleApps = controller.visibleCatalogApps()
+    val visibleApps = remember(controller.catalogApps, controller.priceFilter) {
+        controller.visibleCatalogApps()
+    }
     val segSize = SegmentControlDefaults.Small
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -215,7 +220,7 @@ fun DiscoverView(controller: SpatialStoreController) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(err, style = PicoTheme.typography.titleMedium, color = PicoTheme.colorScheme.error)
-                    Button(onClick = { controller.loadActiveRegionCatalog(forceRefresh = true) }) {
+                    Button(onClick = { controller.retryCatalog() }) {
                         Text("重新加载")
                     }
                 }
@@ -226,6 +231,16 @@ fun DiscoverView(controller: SpatialStoreController) {
         val gridState = rememberLazyGridState()
         LaunchedEffect(controller.activeRegion, controller.activeDevice, controller.submittedSearch, controller.catalogRevision) {
             gridState.scrollToItem(0)
+        }
+
+        if (controller.catalogHasMore && !controller.catalogLoading && err == null) {
+            LaunchedEffect(gridState, controller.catalogBatchId, controller.priceFilter) {
+                if (visibleApps.isNotEmpty()) {
+                    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .first { it >= 0 && it >= visibleApps.size - 7 }
+                }
+                controller.loadMoreCatalog()
+            }
         }
 
         LazyVerticalGrid(
@@ -264,7 +279,7 @@ fun DiscoverView(controller: SpatialStoreController) {
                 )
             }
 
-            if (visibleApps.isEmpty() && !controller.catalogLoading) {
+            if (visibleApps.isEmpty() && !controller.catalogLoading && !controller.catalogHasMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
@@ -288,19 +303,13 @@ fun DiscoverView(controller: SpatialStoreController) {
                 }
             }
 
-            if (controller.catalogHasMore) {
+            if (visibleApps.isNotEmpty() && (controller.catalogLoading || err != null)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Button(
-                            onClick = { controller.loadMoreCatalog() },
-                            enabled = !controller.catalogLoading,
-                        ) {
-                            Text(if (controller.catalogLoading) "正在加载更多..." else "加载更多应用")
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        if (err != null) {
+                            Button(onClick = { controller.retryCatalog() }) { Text("重试加载") }
+                        } else {
+                            CircularProgressIndicator()
                         }
                     }
                 }

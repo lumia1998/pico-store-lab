@@ -93,6 +93,165 @@ class StoreRegressionTest {
         assertTrue(update.remote.isOwned)
     }
 
+    @Test fun elevenAppsKeepFastUpdatesWhenOneRegionStalls() {
+        val apps = (1..11).map { local.copy(packageName = "com.example.app$it") }
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val interrupted = java.util.concurrent.CountDownLatch(1)
+        val client = DualRegionClient(StoreTransport { request, _ ->
+            val pkg = org.json.JSONObject(request.body).getString("package_name")
+            val global = request.url.startsWith(config.storeHost)
+            if (global && pkg == apps.first().packageName) {
+                try {
+                    waiting.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                } finally {
+                    interrupted.countDown()
+                }
+            }
+            direct(if (global) 10 else 12).let { it.copy(body = it.body.replace(item.packageName, pkg)) }
+        })
+        val first = mutableSetOf<String>()
+        val result = CrossRegionUpdateChecker(client, scanTimeoutMs = 650).scanUpdates(
+            apps, PicoDevice.PICO_4, StoreRegion.CN, null, null, false,
+            onUpdate = { candidate ->
+                assertEquals(1L, interrupted.count)
+                first += candidate.installed.packageName
+            },
+        )
+        assertTrue(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(11, first.size)
+        assertEquals(11, result.updates.size)
+        assertEquals(apps.first(), result.updates.single { it.incomplete }.installed)
+    }
+
+    @Test fun lateGlobalReplyUpdatesForegroundResultWithoutRepeatingEitherLookup() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = AtomicInteger()
+        val client = DualRegionClient(StoreTransport { req, _ ->
+            calls.incrementAndGet()
+            if (req.url.startsWith(config.storeHost)) {
+                check(release.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                direct(13)
+            } else direct(11)
+        })
+        val versions = mutableListOf<Long>()
+        val result = CrossRegionUpdateChecker(client, scanTimeoutMs = 250, totalTimeoutMs = 2_000)
+            .scanUpdates(listOf(local), PicoDevice.PICO_4, StoreRegion.CN, null, null, false,
+                onBackground = { foreground ->
+                    val initial = foreground.updates.single()
+                    assertEquals(StoreRegion.CN, initial.region)
+                    assertTrue(initial.incomplete)
+                    release.countDown()
+                }, onUpdate = { versions += it.remote.versionCode })
+        assertEquals(2, calls.get())
+        assertEquals(listOf(11L, 13L), versions)
+        assertEquals(StoreRegion.GLOBAL, result.updates.single().region)
+        assertFalse(result.updates.single().incomplete)
+    }
+
+    @Test fun onlyRetryFailedRegionAndDoNotMisclassifyInternalError() {
+        val cn = AtomicInteger()
+        val global = AtomicInteger()
+        val checker = CrossRegionUpdateChecker(DualRegionClient(StoreTransport { request, _ ->
+            if (request.url.startsWith(config.storeHost)) {
+                if (global.incrementAndGet() == 1) StoreResponse(200, """{"code":10000,"msg":"internal error"}""")
+                else direct(14)
+            } else {
+                cn.incrementAndGet()
+                direct(10)
+            }
+        }))
+        val result = checker.scanUpdates(listOf(local), PicoDevice.PICO_4, StoreRegion.CN, null, null, false,
+            onBackground = { snapshot -> assertEquals(listOf(local), snapshot.incompleteApps) })
+        assertEquals(1, cn.get())
+        assertEquals(2, global.get())
+        assertEquals(14L, result.updates.single().remote.versionCode)
+    }
+
+    @Test fun backgroundDeadlinePreservesVerifiedResultAndInterruptsStuckWorker() {
+        val interrupted = java.util.concurrent.CountDownLatch(1)
+        val checker = CrossRegionUpdateChecker(DualRegionClient(StoreTransport { req, _ ->
+            if (req.url.startsWith(config.storeHost)) {
+                try {
+                    Thread.sleep(5_000)
+                } catch (e: InterruptedException) {
+                    interrupted.countDown()
+                    throw e
+                }
+            }
+            direct(12)
+        }), scanTimeoutMs = 100, totalTimeoutMs = 400)
+        val phases = AtomicInteger()
+        val result = checker.scanUpdates(listOf(local), PicoDevice.PICO_4, StoreRegion.CN, null, null, false,
+            onBackground = { phases.incrementAndGet() })
+        assertEquals(1, phases.get())
+        assertTrue(result.updates.single().incomplete)
+        assertTrue(interrupted.await(1, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun deferOnlyRepeatedFailuresAndAlwaysAllowManualRefresh() {
+        val global = AtomicInteger()
+        val cn = AtomicInteger()
+        val checker = CrossRegionUpdateChecker(DualRegionClient(StoreTransport { req, _ ->
+            if (req.url.startsWith(config.storeHost)) {
+                global.incrementAndGet()
+                throw IOException("offline")
+            }
+            cn.incrementAndGet()
+            direct(10)
+        }))
+        fun run(force: Boolean = false) = checker.scanUpdates(
+            listOf(local), PicoDevice.PICO_4, StoreRegion.CN, null, null, false, forceRefresh = force,
+        )
+        repeat(3) { assertEquals(listOf(local), run().incompleteApps) }
+        assertEquals(3, cn.get())
+        assertEquals(2, global.get())
+        run(force = true)
+        assertEquals(3, global.get())
+    }
+
+    @Test fun historyExpiresAndIsScopedToPackageVersionDeviceAndRegion() {
+        var time = 10L
+        val history = RegionScanHistory(now = { time })
+        val global = StoreRegion.GLOBAL
+        val device = PicoDevice.PICO_4
+        repeat(2) { history.record(local, device, global, found = false, failed = true) }
+        assertEquals(RegionScanHistory.Route.DEFERRED, history.route(local, device, global, false))
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local, device, StoreRegion.CN, false))
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local, PicoDevice.SPACE_PRO, global, false))
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local.copy(versionCode = 11), device, global, false))
+        time += 15 * 60_000L
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local, device, global, false))
+        history.record(local, device, global, found = false, failed = false)
+        assertEquals(RegionScanHistory.Route.UNLISTED, history.route(local, device, global, false))
+        time += 30 * 60_000L
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local, device, global, false))
+        history.record(local, device, global, found = true, failed = false)
+        assertEquals(RegionScanHistory.Route.PRIORITY, history.route(local, device, global, false))
+        history.clear()
+        assertEquals(RegionScanHistory.Route.NORMAL, history.route(local, device, global, false))
+    }
+
+    @Test fun backoffCapsAtTwoHoursAndRecoveryResetsFailures() {
+        var time = 1L
+        val history = RegionScanHistory(now = { time })
+        val device = PicoDevice.PICO_4
+        val region = StoreRegion.GLOBAL
+        fun fail() = history.record(local, device, region, found = false, failed = true)
+        fun route() = history.route(local, device, region, false)
+        fail()
+        for (minutes in listOf(15, 30, 60, 120, 120)) {
+            fail()
+            time += minutes * 60_000L - 1
+            assertEquals(RegionScanHistory.Route.DEFERRED, route())
+            time++
+            assertEquals(RegionScanHistory.Route.NORMAL, route())
+        }
+        history.record(local, device, region, found = true, failed = false)
+        assertEquals(RegionScanHistory.Route.PRIORITY, route())
+        fail()
+        assertEquals(RegionScanHistory.Route.NORMAL, route())
+    }
+
     @Test fun outageIsNotLatest() {
         val result = scan { req, _ ->
             if (req.url.startsWith(StoreConfig.CN_STORE_HOST)) direct(10) else throw IOException("offline")

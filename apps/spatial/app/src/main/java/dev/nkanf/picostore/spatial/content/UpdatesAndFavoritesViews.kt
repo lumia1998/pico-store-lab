@@ -69,6 +69,8 @@ fun UpdatesView(controller: SpatialStoreController) {
             title = {
                 Column {
                     Text("应用更新", fontWeight = FontWeight.Bold)
+                    if (controller.backgroundChecking) Text("正在后台补查", style = PicoTheme.typography.bodySmall,
+                        color = PicoTheme.colorScheme.labelSecondary)
                 }
             },
             trailingActions = {
@@ -96,10 +98,12 @@ fun UpdatesView(controller: SpatialStoreController) {
                     }
                     Button(
                         onClick = { controller.scanLocalAndCheckUpdates() },
-                        enabled = !controller.checkingUpdates,
+                        enabled = !controller.checkingUpdates && !controller.backgroundChecking,
                         size = ButtonDefaults.Regular,
                     ) {
-                        Text(if (controller.checkingUpdates) "检测中" else "检查更新")
+                        val progress = controller.updateScanProgress
+                        Text(if (progress != null && progress.second > 0) "检测中 ${progress.first}/${progress.second}"
+                            else if (controller.checkingUpdates) "检测中" else "检查更新", maxLines = 1)
                     }
                 }
             },
@@ -107,7 +111,7 @@ fun UpdatesView(controller: SpatialStoreController) {
 
         Divider(modifier = Modifier.fillMaxWidth())
 
-        if (controller.checkingUpdates && !controller.hasScannedUpdates) {
+        if (controller.checkingUpdates && !controller.hasScannedUpdates && controller.availableUpdates.isEmpty()) {
             val progress = controller.updateScanProgress
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(

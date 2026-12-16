@@ -6,13 +6,14 @@
 
 面向 **PICO VR 头显**的第三方双区 2D 应用商店（基于 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 协议扩展），无需转区即可在同一台头显上**同时登录中国区与全球区账号**、一键切换商店、下载安装与检测本地应用更新，并内置**大陆加速客户端自更新**。
 
-## [v0.1.12](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.12) 新增与修复
+## [v0.1.13](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.13) 新增与修复
 
-- 全球区搜索可合并官方和镜像结果，减少漏搜。双区查更会单独列出检测未完成的应用。
-- 安装、升级和卸载后自动刷新本地列表。更新页新增“清理安装包”，可保留图片缓存。
-- 修复卡片高度不一致、收藏重启后信息丢失和预约应用出现在更新页的问题。
+- 商店和搜索列表接近底部时自动加载下一页，筛选后不足一屏会继续加载，网络失败可原地重试。
+- 本地查更记住应用的收录地区，优先查询已匹配地区。连续失败后逐步延长重查间隔，最长两小时。
+- 查更约 9 秒后先显示已有结果，剩余请求在后台继续，整轮联网最多约 60 秒。
+- 客户端自更新并行检查多个来源，保留已检测到的最高有效版本，减少缓存过期造成的漏报。
 
-从本仓库 v0.1.11 升级时，请选择相同机型版本直接覆盖安装。详见[更新日志](CHANGELOG.md)。
+从本仓库 v0.1.12 升级时，请选择相同机型版本直接覆盖安装。详见[更新日志](CHANGELOG.md)。
 
 ---
 
@@ -22,8 +23,8 @@
 
 | 版本 | 适用头显 / 系统 | 界面特点 | 直链下载 |
 | --- | --- | --- | --- |
-| **PSP 版**（`:apps:spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.12.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-psp-os6-v0.1.12.apk) |
-| **P4 Series 版**（`:apps:p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.12.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.12/pico-store-p4-series-os5-v0.1.12.apk) |
+| **PSP 版**（`:apps:spatial`） | PICO Space Pro（PICO OS 6 / Android 15+） | 纯 SpatialUI 素雅灰阶玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.13.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.13/pico-store-psp-os6-v0.1.13.apk) |
+| **P4 Series 版**（`:apps:p4-series`） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | **零毛玻璃**极简炭灰横屏，按 OS 6 画幅 1:1 等比缩放 | [pico-store-p4-series-os5-v0.1.13.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.13/pico-store-p4-series-os5-v0.1.13.apk) |
 
 ---
 
@@ -32,9 +33,9 @@
 1. **安装到头显**：在头显文件管理器直接点击 APK 安装，或通过 ADB 安装：
    ```sh
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.12.apk
+   adb install -r pico-store-psp-os6-v0.1.13.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.12.apk
+   adb install -r pico-store-p4-series-os5-v0.1.13.apk
    ```
 2. **双区同时登录**：打开 **双区账号** 页，分别登录中国区和全球区账号（AndroidKeyStore 独立加密保存，可同时在线）：
    - **全球区**：支持 **官方网页 SSO（推荐）**、**邮箱 + 密码直登** 与 **邮箱验证码（直连遇风控自动切 CF 海外节点）** 三种登录方式，并支持加密保存 `pico.kanglives.top` CF 会话。
@@ -48,8 +49,10 @@
    - **付费应用**可在内置官方商店购买。购买状态未确认时，可先核对对应地区的账号权益。
    - **下载链接失效**时，客户端尝试重新获取官方地址。全球区开启镜像且已同步独立 CF 会话时，还可通过 [pico.kanglives.top](https://pico.kanglives.top/) 获取官方 CDN 直链。网络重试失败后可选择网页下载。大小或 MD5 持续不匹配时会停止安装。
 5. **应用更新 & 客户端自更新**：
-   - 打开 **更新** 页，最多 8 个线程并发比对两区官方版本。全球区直连未命中时可用镜像补查，网络异常时限制重复请求。更新条目标注可用商店来源。检测不完整时单独列出，安装、替换和卸载后自动同步本地版本。
-   - **每次启动自动检测客户端本体更新**，优先走实时大陆代理节点（`gh-proxy` / `ghfast` 防缓存，避开 jsDelivr 长缓存滞后），发现新版本直接弹出升级提示窗口，强制校验仓库归属、SHA-256、APK 包名与自身签名证书指纹一致后原地升级；更新页同时提供 **缓存占用统计与一键清理缓存**。
+   - 打开 **更新** 页后，客户端并行比对两区版本，优先查询曾匹配该应用的地区。发现新版立即显示。联网检测约 9 秒后仍未完成时，先显示已有结果，剩余请求在应用进程内继续，整轮联网最多约 60 秒。补查到新版会自动刷新列表。安装、替换和卸载后也会同步本地版本。
+   - 首次检测和本地版本变更后并发查询两区，双区均收录时继续并发检查。自动检测和点击检查更新均复用区域记录。确认未收录的地区隔 30 分钟再查，连续失败两次后依次等待 15、30、60、120 分钟，到期后在下次检测时重查。失败期间显示检测未完成，成功后恢复正常频率。
+   - 商店和搜索列表滚动到最后约 6 个应用时自动续页，筛选后不足一屏也会继续加载。网络出错时可原地重试。
+   - 启动时并行检查 GitHub Raw、GitHub Releases 和加速节点，比较有效版本并记住曾检测到的最高版本。若只收到旧数据，会提示更新源尚未同步。下载后核对仓库、SHA-256、包名和签名，再提交系统安装。
 
 ---
 

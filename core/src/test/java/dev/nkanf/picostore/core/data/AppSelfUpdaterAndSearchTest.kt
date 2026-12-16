@@ -79,7 +79,7 @@ class AppSelfUpdaterAndSearchTest {
 
     @Test
     fun selfUpdaterChecksChinaMirrorAndFallsBackToGitHubApi() = inTempDir { dir ->
-        val calledUrls = mutableListOf<String>()
+        val calledUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         val apiJson = """
             {
               "tag_name": "vr-v0.2.0",
@@ -111,14 +111,37 @@ class AppSelfUpdaterAndSearchTest {
             },
         )
         val check = updater.checkForUpdate("0.1.1-p4", 2, UpdateMirrorMode.CHINA_MIRROR_FIRST)
-        assertTrue(calledUrls.first().contains("gh-proxy.com"))
-        assertTrue(calledUrls.first().contains("?_t="))
-        assertTrue(calledUrls.any { it.contains("jsdelivr.net") })
+        assertTrue(calledUrls.any { it.contains("gh-proxy.com") })
+        assertTrue(calledUrls.all { it.contains("?_t=") })
+        assertFalse(calledUrls.any { it.contains("jsdelivr.net") })
         assertTrue(check.hasUpdate)
         assertEquals("0.2.0", check.latest.versionName)
         assertEquals(validSha256, check.latest.sha256)
         assertFalse(AppSelfUpdater.isNewer(2, "0.1.1", 2, "0.1.1-p4"))
         assertTrue(AppSelfUpdater.isNewer(3, "0.1.2", 2, "0.1.1-p4"))
+    }
+
+    @Test fun parallelVersionCheckIgnoresStaleMirrorAndRejectsRollback() = inTempDir { dir ->
+        val ready = java.util.concurrent.CountDownLatch(2)
+        var staleOnly = false
+        val updater = AppSelfUpdater(directory = dir, openConnection = { url ->
+            ready.countDown()
+            check(ready.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val recent = url.startsWith("https://raw.githubusercontent.com/") && !staleOnly
+            val name = if (recent) "0.1.12" else "0.1.5"
+            val code = if (recent) 13 else 6
+            val file = "pico-store-p4-series-os5-v$name.apk"
+            val body = """{"tag":"vr-v$name","versionName":"$name","versionCode":$code,"assets":{"p4":{"fileName":"$file","url":"https://github.com/lumia1998/pico-store-lab/releases/download/vr-v$name/$file","sha256":"$validSha256","size":123}}}"""
+            fakeConn(url, body.toByteArray())
+        })
+        val first = updater.checkForUpdate("0.1.5-p4", 6)
+        assertTrue(first.hasUpdate)
+        assertEquals(13, first.latest.versionCode)
+        staleOnly = true
+        val result = runCatching {
+            updater.checkForUpdate("0.1.5-p4", 6, highestName = first.latest.versionName, highestCode = first.latest.versionCode)
+        }
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("同步"))
     }
 
     @Test

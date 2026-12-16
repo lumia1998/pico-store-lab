@@ -73,7 +73,9 @@ class SpatialStoreController(
     private val accountStore = DualAccountStore(appContext)
     private val trackedApps = TrackedAppsStore(appContext, edition.trackedAppsPrefsName)
     private val scanner = LocalAppScanner(appContext, trackedApps)
-    private val updateChecker = CrossRegionUpdateChecker(client)
+    private val updateChecker = CrossRegionUpdateChecker(
+        client, historyPrefs = appContext.getSharedPreferences("${edition.prefsName}_scan_routes", Context.MODE_PRIVATE),
+    )
     private val selfUpdater = AppSelfUpdater(
         directory = File(
             appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir,
@@ -175,6 +177,8 @@ class SpatialStoreController(
         private set
     var catalogApps by mutableStateOf<List<StoreAppSummary>>(emptyList())
         private set
+    var catalogBatchId by mutableStateOf(0L)
+        private set
     var catalogPage by mutableStateOf(1)
         private set
     var catalogHasMore by mutableStateOf(false)
@@ -223,6 +227,8 @@ class SpatialStoreController(
         }
     }
     var checkingUpdates by mutableStateOf(false)
+        private set
+    var backgroundChecking by mutableStateOf(false)
         private set
     var updateScanProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
@@ -352,8 +358,9 @@ class SpatialStoreController(
         }
         if (destination == NavDestination.UPDATES) {
             refreshCacheSize()
-            if ((!hasScannedUpdates || android.os.SystemClock.elapsedRealtime() - lastScanAt > 300_000) && !checkingUpdates) {
-                scanLocalAndCheckUpdates()
+            if ((!hasScannedUpdates || android.os.SystemClock.elapsedRealtime() - lastScanAt > 300_000) &&
+                !checkingUpdates && !backgroundChecking) {
+                checkPackages(null)
             }
         }
     }
@@ -362,7 +369,7 @@ class SpatialStoreController(
         if (activeRegion == region) return
         activeRegion = region
         closeDetail()
-        invalidateUpdates()
+        invalidateUpdates(clearHistory = false)
         prefs.edit().putString("region", region.wireName).apply()
         submittedSearch = ""
         searchQuery = ""
@@ -374,7 +381,7 @@ class SpatialStoreController(
         if (activeDevice == device) return
         activeDevice = device
         closeDetail()
-        invalidateUpdates()
+        invalidateUpdates(clearHistory = false)
         prefs.edit().putString("device", device.code).apply()
         if (submittedSearch.isNotBlank()) {
             submitSearch(submittedSearch)
@@ -416,7 +423,12 @@ class SpatialStoreController(
                     currentVersionName = appVersionName,
                     currentVersionCode = appVersionCode,
                     mirrorMode = mode,
-                )
+                    highestName = prefs.getString("highest_release_name", null) ?: appVersionName,
+                    highestCode = prefs.getInt("highest_release_code", appVersionCode),
+                ).also { check ->
+                    prefs.edit().putString("highest_release_name", check.latest.versionName)
+                        .putInt("highest_release_code", check.latest.versionCode).apply()
+                }
             }
             postMain {
                 selfUpdateChecking = false
@@ -436,6 +448,8 @@ class SpatialStoreController(
                         )
                     }
                 }.onFailure { err ->
+                    selfUpdateResult = null
+                    showSelfUpdateDialog = false
                     selfUpdateError = err.message ?: "检查更新失败"
                     if (!silent) {
                         showBanner("检查客户端更新失败：${err.message ?: "请检查网络"}", isError = true)
@@ -583,6 +597,13 @@ class SpatialStoreController(
         loadCatalog(reset = true, useCache = !forceRefresh)
     }
 
+    private var failedReset = false
+    private val seenCursors = mutableSetOf<Triple<Int, Boolean, Int?>>()
+
+    fun retryCatalog() {
+        if (failedReset) loadCatalog(reset = true) else loadMoreCatalog()
+    }
+
     fun loadMoreCatalog() {
         if (!catalogLoading && catalogHasMore) loadCatalog(reset = false)
     }
@@ -612,8 +633,11 @@ class SpatialStoreController(
                 else -> mergeUnique(catalogApps, batch.items).distinctBy { it.packageName }
             }
             catalogPage = batch.page
+            catalogBatchId++
             searchNextId = batch.next
-            catalogHasMore = batch.next != null
+            if (reset) seenCursors.clear()
+            seenCursors.add(Triple(start, fromMirror, extraCursor))
+            catalogHasMore = batch.next != null && Triple(batch.next, batch.mirror, batch.mirrorNextId) !in seenCursors
             usingMirrorPage = batch.mirror
             mirrorSearchNextId = batch.mirrorNextId
             if (reset) catalogRevision++
@@ -662,8 +686,9 @@ class SpatialStoreController(
                     if (reset && query.isEmpty()) regionCatalogCache[key] = it
                     display(it)
                 }.onFailure {
+                    failedReset = reset
                     catalogError = it.message ?: "商店加载失败"
-                    if (catalogApps.isNotEmpty()) showBanner("刷新失败，已保留上次结果", true)
+                    if (catalogApps.isNotEmpty()) showBanner(if (reset) "刷新失败，已保留上次结果" else "加载下一页失败", true)
                 }
             }
         }
@@ -1319,18 +1344,20 @@ class SpatialStoreController(
         reconcileInstalledState()
     }
 
-    private fun invalidateUpdates() {
+    private fun invalidateUpdates(clearHistory: Boolean = true) {
         regionCatalogCache.clear()
         scanRevision++
         scanJob?.cancel(true)
+        if (clearHistory) scanWorker.execute { updateChecker.resetHistory() }
         checkingUpdates = false
+        backgroundChecking = false
         hasScannedUpdates = false
         updateScanProgress = null
         matches = emptyMap()
         unmatched = emptySet()
         incomplete = emptySet()
         publishUpdates()
-        if (activeDestination == NavDestination.UPDATES) scanLocalAndCheckUpdates()
+        if (activeDestination == NavDestination.UPDATES) checkPackages(null)
     }
 
     private fun publishUpdates() {
@@ -1367,18 +1394,21 @@ class SpatialStoreController(
                     else if (changedPackage == null) pendingConflictInstall = waiting.copy(waitingUninstallResume = false)
                 }
                 val added = snapshot.keys.filter { it !in before && it !in matches }
-                if (checkingUpdates) changedDuringScan.addAll(added)
+                if (checkingUpdates || backgroundChecking) changedDuringScan.addAll(added)
                 else if (hasScannedUpdates && added.isNotEmpty()) checkPackages(added.toSet())
             }
         }
     }
 
     fun scanLocalAndCheckUpdates() {
-        if (!checkingUpdates) checkPackages(null)
+        if (!checkingUpdates && !backgroundChecking) checkPackages(null)
     }
 
     private fun checkPackages(packages: Set<String>?) {
         val revision = ++scanRevision
+        scanJob?.cancel(true)
+        backgroundChecking = false
+        val started = android.os.SystemClock.elapsedRealtime()
         checkingUpdates = true
         changedDuringScan.clear()
         updateScanProgress = 0 to 0
@@ -1402,31 +1432,58 @@ class SpatialStoreController(
                     return@postMain
                 }
                 if (packages == null) installedByPackage = installed.associateBy { it.packageName }
+                val networkStarted = android.os.SystemClock.elapsedRealtime()
                 updateScanProgress = 0 to installed.size
+                fun applySummary(summary: dev.nkanf.picostore.core.data.UpdateScanSummary) {
+                    val checked = packages ?: emptySet()
+                    matches = (if (packages == null) emptyMap() else matches - checked) +
+                        (summary.updates + summary.upToDate).associateBy { it.installed.packageName }
+                    incomplete = (if (packages == null) emptySet() else incomplete - checked) +
+                        summary.incompleteApps.map { it.packageName }
+                    unmatched = (if (packages == null) emptySet() else unmatched - checked) +
+                        summary.unmatchedInstalled.map { it.packageName }
+                    hasScannedUpdates = true
+                    if (packages == null) lastScanAt = android.os.SystemClock.elapsedRealtime()
+                    publishUpdates()
+                }
                 scanJob = scanWorker.submit {
                     val result = runCatching {
-                        updateChecker.scanUpdates(installed, device, region, cn, global, mirror, trackedApps) { done, total ->
+                        updateChecker.scanUpdates(installed, device, region, cn, global, mirror, trackedApps,
+                            onBackground = { snapshot ->
+                                postMain {
+                                    if (revision == scanRevision) {
+                                        checkingUpdates = false
+                                        backgroundChecking = true
+                                        updateScanProgress = null
+                                        applySummary(snapshot)
+                                    }
+                                }
+                            }, onUpdate = { candidate ->
+                            postMain partial@{
+                                val pkg = candidate.installed.packageName
+                                if (revision != scanRevision || pkg !in installedByPackage) return@partial
+                                matches = matches + (pkg to candidate)
+                                unmatched = unmatched - pkg
+                                incomplete = incomplete - pkg
+                                publishUpdates()
+                            }
+                        }) { done, total ->
                             postMain { if (revision == scanRevision) updateScanProgress = done to total }
                         }
                     }
                     postMain finish@{
                         if (revision != scanRevision) return@finish
                         checkingUpdates = false
+                        backgroundChecking = false
                         updateScanProgress = null
                         val summary = result.getOrElse {
                             showBanner("本次检测未完成，请重试", true)
                             return@finish
                         }
-                        val checked = packages ?: emptySet()
-                        matches = (if (packages == null) emptyMap() else matches - checked) +
-                            (summary.updates + summary.upToDate).associateBy { it.installed.packageName }
-                        incomplete = (if (packages == null) emptySet() else incomplete - checked) +
-                            summary.incompleteApps.map { it.packageName }
-                        unmatched = (if (packages == null) emptySet() else unmatched - checked) +
-                            summary.unmatchedInstalled.map { it.packageName }
-                        hasScannedUpdates = true
-                        if (packages == null) lastScanAt = android.os.SystemClock.elapsedRealtime()
-                        publishUpdates()
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - networkStarted
+                        android.util.Log.i("StoreScan", "apps=${installed.size} localMs=${networkStarted - started} " +
+                            "networkMs=$elapsed incomplete=${summary.incompleteApps.size + summary.updates.count { it.incomplete }}")
+                        applySummary(summary)
                         val more = changedDuringScan.filter { it in installedByPackage && it !in matches }.toSet()
                         if (more.isNotEmpty()) checkPackages(more)
                     }
@@ -1511,6 +1568,8 @@ class SpatialStoreController(
     }
 
     fun close() {
+        scanRevision++
+        scanJob?.cancel(true)
         DownloadKeepAliveService.stop(appContext)
         installer.close()
         runCatching { appContext.unregisterReceiver(packageEvents) }

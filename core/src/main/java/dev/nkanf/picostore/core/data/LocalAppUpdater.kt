@@ -14,7 +14,9 @@ import dev.nkanf.picostore.core.sdk.StoreConfig
 import dev.nkanf.picostore.core.sdk.StoreRegion
 import dev.nkanf.picostore.core.sdk.StoreTarget
 import org.json.JSONObject
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import dev.nkanf.picostore.core.data.RegionScanHistory.Route
 import dev.nkanf.picostore.core.sdk.asPublicItem
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -155,9 +157,18 @@ class LocalAppScanner(
     }.getOrDefault(false)
 }
 
-class CrossRegionUpdateChecker(
+class CrossRegionUpdateChecker @JvmOverloads constructor(
     private val client: DualRegionClient,
+    private val scanTimeoutMs: Long = 9_000L,
+    private val totalTimeoutMs: Long = 60_000L,
+    historyPrefs: android.content.SharedPreferences? = null,
 ) {
+    private val history = RegionScanHistory(historyPrefs)
+    internal fun resetHistory() = history.clear()
+
+    private data class Reply(val index: Int, val region: StoreRegion, val lookup: Lookup)
+
+    @JvmOverloads
     fun scanUpdates(
         installedApps: List<InstalledAppInfo>,
         device: PicoDevice,
@@ -166,6 +177,9 @@ class CrossRegionUpdateChecker(
         globalAuth: PicoAuth?,
         useGlobalWebMirror: Boolean = true,
         trackedApps: TrackedAppsStore? = null,
+        forceRefresh: Boolean = false,
+        onBackground: ((UpdateScanSummary) -> Unit)? = null,
+        onUpdate: (AppUpdateCandidate) -> Unit = {},
         onProgress: (checked: Int, total: Int) -> Unit = { _, _ -> },
     ): UpdateScanSummary {
         if (installedApps.isEmpty()) {
@@ -173,65 +187,158 @@ class CrossRegionUpdateChecker(
         }
         val cnConfig = StoreConfig.forRegion(StoreRegion.CN, device)
         val globalConfig = StoreConfig.forRegion(StoreRegion.GLOBAL, device)
-        val pool = Executors.newFixedThreadPool(minOf(8, installedApps.size * 2))
+        val count = installedApps.size
+        val start = System.nanoTime()
+        val deadline = start + TimeUnit.MILLISECONDS.toNanos(minOf(scanTimeoutMs, totalTimeoutMs))
+        val stopAt = start + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
+        val pool = Executors.newFixedThreadPool(minOf(8, count * 2))
+        val supplements = Executors.newFixedThreadPool(minOf(8, count))
+        val replies = LinkedBlockingQueue<Reply>()
         val cn = RegionLookup(cnConfig, cnAuth)
         val global = RegionLookup(globalConfig, globalAuth)
-        val mirror by lazy { runCatching { client.webMirrorCatalogByPackage(globalConfig, 4_000) }.getOrNull() }
-        val searchBudget = AtomicInteger(8)
+        val china = arrayOfNulls<Lookup>(count)
+        val overseas = arrayOfNulls<Lookup>(count)
+        val searches = AtomicInteger()
         val searchFailures = AtomicInteger()
-        val completed = AtomicInteger()
-        fun lookup(app: InstalledAppInfo, region: RegionLookup) = CompletableFuture.supplyAsync({
-            val direct = region.lookup(app.packageName)
-            if (region !== global || !useGlobalWebMirror || direct.item != null || direct.excluded) return@supplyAsync direct
-            val catalog = mirror
-            val match = catalog?.get(app.packageName)
-            if (match != null) return@supplyAsync Lookup(match, direct.failed)
+        // Only the supplement pool can wait for this single shared request.
+        val catalog by lazy {
+            runCatching { client.webMirrorCatalogByPackage(globalConfig, 2_500) }.getOrNull()
+        }
+        fun supplement(app: InstalledAppInfo, direct: Lookup): Lookup {
+            catalog?.get(app.packageName)?.let { return Lookup(it, direct.failed) }
             if (app.isSystemApp || app.label.isBlank() || app.label == app.packageName ||
-                searchFailures.get() >= 2 || searchBudget.getAndDecrement() <= 0) return@supplyAsync direct
+                searchFailures.get() >= 2 || searches.incrementAndGet() > 8) return direct
             val found = runCatching {
                 val name = trackedApps?.trackedTarget(app.packageName)?.name?.takeIf { it != app.packageName } ?: app.label
-                client.mirrorSearch(name.trim().take(48), globalConfig, timeoutMs = 3_000)
+                client.mirrorSearch(name.trim().take(48), globalConfig, timeoutMs = 1_800)
                     .items.firstOrNull { it.packageName == app.packageName }
             }.onFailure { searchFailures.incrementAndGet() }.getOrNull()
-            if (found != null) Lookup(found.asPublicItem(globalConfig), direct.failed) else direct
-        }, pool)
+            return if (found != null) Lookup(found.asPublicItem(globalConfig), direct.failed) else direct
+        }
+        fun candidate(index: Int): AppUpdateCandidate? {
+            val app = installedApps[index]
+            val a = china[index]
+            val b = overseas[index]
+            val best = pickBestStoreItem(app.versionCode, app.preferredRegion ?: activeRegion, a?.item, b?.item)
+                ?: return null
+            val other = if (best.region == StoreRegion.GLOBAL) a?.item else b?.item
+            return AppUpdateCandidate(app, best, best.versionCode > app.versionCode, other,
+                incomplete = a?.failed != false || b?.failed != false)
+        }
+        val regions = listOf(cn, global)
+        fun submit(i: Int, source: RegionLookup, retry: Boolean = false) {
+            pool.execute {
+                val result = source.lookup(installedApps[i].packageName, retry)
+                replies.offer(Reply(i, source.config.region, result.copy(supplemented = retry)))
+            }
+        }
 
-        try {
-            val futures = installedApps.map { app ->
-                lookup(app, cn).thenCombine(lookup(app, global)) { china, overseas ->
-                    val best = pickBestStoreItem(app.versionCode, app.preferredRegion ?: activeRegion, china.item, overseas.item)
-                    val other = if (best?.region == StoreRegion.GLOBAL) china.item else overseas.item
-                    val incomplete = china.failed || overseas.failed
-                    val candidate = best?.let {
-                        AppUpdateCandidate(app, it, it.versionCode > app.versionCode, other, incomplete)
+        var completed = 0
+        fun drain(until: Long, pending: Int, foreground: Boolean) {
+            var remaining = pending
+            while (remaining > 0) {
+                val left = until - System.nanoTime()
+                if (left <= 0) break
+                val reply = replies.poll(left, TimeUnit.NANOSECONDS) ?: break
+                val i = reply.index
+                val result = reply.lookup
+                if (reply.region == StoreRegion.CN) {
+                    china[i] = result
+                } else if (useGlobalWebMirror && result.item == null && !result.excluded &&
+                    !result.supplemented && !result.cached) {
+                    supplements.execute {
+                        val fallback = supplement(installedApps[i], result)
+                        replies.offer(Reply(i, StoreRegion.GLOBAL, fallback.copy(supplemented = true)))
                     }
-                    synchronized(completed) { onProgress(completed.incrementAndGet(), installedApps.size) }
-                    Triple(app, candidate, incomplete)
+                    continue
+                } else {
+                    // A failed retry must not discard an update already found via the mirror.
+                    if (!result.failed || overseas[i]?.item == null) overseas[i] = result
+                }
+                remaining--
+                candidate(i)?.takeIf { it.hasUpdate }?.let(onUpdate)
+                if (foreground && china[i] != null && overseas[i] != null) onProgress(++completed, count)
+            }
+        }
+
+        fun summary(): UpdateScanSummary {
+            val updates = mutableListOf<AppUpdateCandidate>()
+            val current = mutableListOf<AppUpdateCandidate>()
+            val unmatched = mutableListOf<InstalledAppInfo>()
+            val incomplete = mutableListOf<InstalledAppInfo>()
+            installedApps.forEachIndexed { i, app ->
+                val match = candidate(i)
+                when {
+                    match != null && match.hasUpdate -> updates += match
+                    china[i]?.failed != false || overseas[i]?.failed != false -> incomplete += app
+                    match != null -> current += match
+                    else -> unmatched += app
                 }
             }
-            val results = futures.map { it.get() }
-            val matched = results.mapNotNull { it.second }.sortedBy { it.remote.name.lowercase() }
-            return UpdateScanSummary(
-                installedApps.size,
-                matched.filter { it.hasUpdate },
-                matched.filter { !it.hasUpdate && !it.incomplete },
-                results.filter { it.second == null && !it.third }.map { it.first },
-                results.filter { it.third && it.second?.hasUpdate != true }.map { it.first },
-            )
+            return UpdateScanSummary(count, updates.sortedBy { it.remote.name.lowercase() },
+                current.sortedBy { it.remote.name.lowercase() }, unmatched, incomplete)
+        }
+
+        try {
+            val scheduled = installedApps.indices.flatMap { i ->
+                regions.map { source ->
+                    val route = history.route(installedApps[i], device, source.config.region, forceRefresh)
+                    Triple(i, source, route)
+                }
+            }.sortedBy { it.third.ordinal }
+            for ((i, source, route) in scheduled) {
+                when (route) {
+                    Route.UNLISTED, Route.DEFERRED -> replies.offer(
+                        Reply(i, source.config.region, Lookup(null, failed = route == Route.DEFERRED, cached = true)),
+                    )
+                    else -> submit(i, source)
+                }
+            }
+            drain(deadline, count * 2, foreground = true)
+            fun lookup(i: Int, source: RegionLookup) = if (source === cn) china[i] else overseas[i]
+
+            if (onBackground != null && System.nanoTime() < stopAt) {
+                val pending = scheduled.filter { (i, source) ->
+                    val current = lookup(i, source)
+                    current == null || current.retryable
+                }
+                if (pending.isNotEmpty()) {
+                    onBackground(summary())
+                    // Keep in-flight requests alive. Only completed transient failures need a new request.
+                    for ((i, source) in pending) {
+                        if (lookup(i, source) != null) submit(i, source, retry = true)
+                    }
+                    drain(stopAt, pending.size, foreground = false)
+                }
+            }
+            for ((i, source) in scheduled) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val result = lookup(i, source)
+                if (result?.cached != true) history.record(installedApps[i], device, source.config.region,
+                    found = result?.item != null, failed = result?.failed != false)
+            }
+            return summary()
         } finally {
             pool.shutdownNow()
+            supplements.shutdownNow()
         }
     }
 
-    private data class Lookup(val item: PublicItem?, val failed: Boolean, val excluded: Boolean = false)
+    private data class Lookup(
+        val item: PublicItem?, val failed: Boolean,
+        val excluded: Boolean = false, val supplemented: Boolean = false,
+        val cached: Boolean = false, val retryable: Boolean = false,
+    )
 
     private inner class RegionLookup(val config: StoreConfig, val auth: PicoAuth?) {
-        private val failures = AtomicInteger()
+        private val directFailures = AtomicInteger()
+        private val retryFailures = AtomicInteger()
 
-        fun lookup(pkg: String): Lookup {
-            if (failures.get() >= 3) return Lookup(null, true)
+        fun lookup(pkg: String, retry: Boolean): Lookup {
+            val failures = if (retry) retryFailures else directFailures
+            if (failures.get() >= 3) return Lookup(null, true, retryable = !retry)
             return try {
-                val item = client.itemByPackageFast(pkg, config, auth?.takeIf { it.hasDirectCredentials }, 3_500)
+                val item = client.itemByPackageFast(pkg, config, auth?.takeIf { it.hasDirectCredentials }, if (retry) 5_000 else 2_500)
                 failures.set(0)
                 Lookup(item, false)
             } catch (error: Exception) {
@@ -241,7 +348,7 @@ class CrossRegionUpdateChecker(
                 }
                 val code = (error as? StoreApiException)?.errorCode
                 if (code == null || code == 429) failures.incrementAndGet()
-                Lookup(null, code != 404)
+                Lookup(null, code != 404, retryable = !retry && (code == null || code == 10000 || code in 500..599))
             }
         }
     }

@@ -13,6 +13,9 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 enum class UpdateMirrorMode(val wireName: String, val labelZh: String) {
     CHINA_MIRROR_FIRST("china_mirror", "大陆加速优先"),
@@ -63,38 +66,44 @@ class AppSelfUpdater(
         currentVersionName: String,
         currentVersionCode: Int,
         mirrorMode: UpdateMirrorMode = UpdateMirrorMode.CHINA_MIRROR_FIRST,
+        highestName: String = currentVersionName,
+        highestCode: Int = currentVersionCode,
     ): SelfUpdateCheckResult {
         val candidates = manifestEndpoints(mirrorMode)
-        var lastError: Exception? = null
-        for (endpoint in candidates) {
-            try {
-                val body = fetchText(endpoint.url, accept = if (endpoint.isGitHubApi) "application/vnd.github+json" else "application/json")
-                val release = if (endpoint.isGitHubApi) {
-                    parseGitHubReleaseApi(body, endpoint.label)
-                } else {
-                    parseVrManifest(body, endpoint.label)
+        val pool = Executors.newFixedThreadPool(candidates.size)
+        val releases = try {
+            val requests = candidates.map { endpoint ->
+                Callable {
+                    runCatching {
+                        val body = fetchText(endpoint.url, if (endpoint.isGitHubApi) "application/vnd.github+json" else "application/json")
+                        if (endpoint.isGitHubApi) parseGitHubReleaseApi(body, endpoint.label)
+                        else parseVrManifest(body, endpoint.label)
+                    }.getOrNull()
                 }
-                if (release != null) {
-                    val hasUpdate = isNewer(
-                        latestCode = release.versionCode,
-                        latestName = release.versionName,
-                        currentCode = currentVersionCode,
-                        currentName = currentVersionName,
-                    )
-                    return SelfUpdateCheckResult(
-                        currentVersionName = currentVersionName,
-                        currentVersionCode = currentVersionCode,
-                        latest = release,
-                        hasUpdate = hasUpdate,
-                    )
-                }
-            } catch (error: Exception) {
-                lastError = error
             }
+            // invokeAll preserves source preference for equal versions, irrespective of arrival order.
+            pool.invokeAll(requests, 6, TimeUnit.SECONDS).mapNotNull { if (it.isCancelled) null else it.get() }
+        } finally {
+            pool.shutdownNow()
         }
-        throw IllegalStateException(
-            "检查更新失败（已尝试 ${candidates.size} 个大陆加速与直连源）：${lastError?.message ?: "网络不可达"}",
-            lastError,
+        // Only the release API lacks Android versionCode. Compare it by version name.
+        val manifest = releases.filter { it.versionCode > 0 }.maxWithOrNull { a, b ->
+            if (a.versionCode != b.versionCode) a.versionCode.compareTo(b.versionCode)
+            else compareVersions(a.versionName, b.versionName)
+        }
+        val api = releases.firstOrNull { it.versionCode == 0 }
+        val latest = when {
+            manifest == null -> api ?: error("所有更新源均未返回有效版本，请稍后重试")
+            api != null && compareVersions(api.versionName, manifest.versionName) > 0 -> api
+            else -> manifest
+        }
+        if (isNewer(highestCode, highestName, latest.versionCode, latest.versionName) ||
+            isNewer(currentVersionCode, currentVersionName, latest.versionCode, latest.versionName)) {
+            error("更新源仍在同步，暂时无法确认最新版本")
+        }
+        return SelfUpdateCheckResult(
+            currentVersionName, currentVersionCode, latest,
+            isNewer(latest.versionCode, latest.versionName, currentVersionCode, currentVersionName),
         )
     }
 
@@ -221,20 +230,17 @@ class AppSelfUpdater(
     }
 
     internal fun manifestEndpoints(mode: UpdateMirrorMode): List<MirrorEndpoint> {
-        val bust = System.currentTimeMillis() / 60_000L
+        val bust = System.currentTimeMillis()
         val rawManifest = "https://raw.githubusercontent.com/$repoSlug/main/$MANIFEST_PATH"
         val rawNoCache = "$rawManifest?_t=$bust"
-        // Real-time GitHub raw proxies come first to avoid jsDelivr @main 12-24h stale CDN cache.
         val chinaFirst = listOf(
             MirrorEndpoint("gh-proxy.com 实时", "https://gh-proxy.com/$rawNoCache"),
             MirrorEndpoint("ghfast.top 实时", "https://ghfast.top/$rawNoCache"),
             MirrorEndpoint("hk.gh-proxy.com 实时", "https://hk.gh-proxy.com/$rawNoCache"),
-            MirrorEndpoint("jsDelivr Gcore", "https://gcore.jsdelivr.net/gh/$repoSlug@main/$MANIFEST_PATH"),
-            MirrorEndpoint("jsDelivr Fastly", "https://fastly.jsdelivr.net/gh/$repoSlug@main/$MANIFEST_PATH"),
         )
         val direct = listOf(
             MirrorEndpoint("GitHub Raw 直连", rawNoCache),
-            MirrorEndpoint("GitHub Releases API", "https://api.github.com/repos/$repoSlug/releases/latest", isGitHubApi = true),
+            MirrorEndpoint("GitHub Releases API", "https://api.github.com/repos/$repoSlug/releases/latest?_t=$bust", isGitHubApi = true),
         )
         return when (mode) {
             UpdateMirrorMode.CHINA_MIRROR_FIRST -> chinaFirst + direct
@@ -275,7 +281,8 @@ class AppSelfUpdater(
         val asset = assets.optJSONObject(editionKey) ?: return null
         val downloadUrl = asset.optString("url").trim()
         val sha = asset.optString("sha256").trim().lowercase().takeIf { SHA256_REGEX.matches(it) } ?: return null
-        if (tag.isEmpty() || versionName.isEmpty() || !isAllowedReleaseDownloadUrl(downloadUrl)) return null
+        if (versionCode <= 0 || !VERSION_REGEX.matches(versionName) || tag != "vr-v$versionName" ||
+            downloadUrl != "https://github.com/$repoSlug/releases/download/$tag/${assetPrefix}v$versionName.apk") return null
         return SelfUpdateRelease(
             tag = tag,
             versionName = versionName,
@@ -295,7 +302,8 @@ class AppSelfUpdater(
     internal fun parseGitHubReleaseApi(text: String, sourceLabel: String): SelfUpdateRelease? {
         val root = JSONObject(text)
         val tag = root.optString("tag_name").trim()
-        if (tag.isEmpty()) return null
+        if (!tag.startsWith("vr-v") || !VERSION_REGEX.matches(tag.removePrefix("vr-v")) ||
+            root.optBoolean("draft") || root.optBoolean("prerelease")) return null
         val assets = root.optJSONArray("assets") ?: return null
         var matched: JSONObject? = null
         for (i in 0 until assets.length()) {
@@ -308,7 +316,7 @@ class AppSelfUpdater(
         }
         val asset = matched ?: return null
         val downloadUrl = asset.optString("browser_download_url").trim()
-        if (!isAllowedReleaseDownloadUrl(downloadUrl)) return null
+        if (downloadUrl != "https://github.com/$repoSlug/releases/download/$tag/${assetPrefix}v${normalizeVersion(tag)}.apk") return null
         val rawDigest = asset.optString("digest").trim()
         val sha = rawDigest.removePrefix("sha256:").lowercase().takeIf { SHA256_REGEX.matches(it) } ?: return null
         val versionName = normalizeVersion(tag)
@@ -332,8 +340,9 @@ class AppSelfUpdater(
         val conn = openConnection(url)
         try {
             conn.requestMethod = "GET"
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 12_000
+            conn.useCaches = false
+            conn.connectTimeout = 3_000
+            conn.readTimeout = 3_000
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("Accept", accept)
             conn.setRequestProperty("Cache-Control", "no-cache")
@@ -385,6 +394,7 @@ class AppSelfUpdater(
         const val MANIFEST_PATH = "releases/vr-latest.json"
         private const val USER_AGENT = "PicoStoreVR/0.1.1"
         private val SHA256_REGEX = Regex("^[a-f0-9]{64}$")
+        private val VERSION_REGEX = Regex("[0-9]{1,8}(?:[.][0-9]{1,8}){2}")
 
         fun normalizeVersion(raw: String): String =
             raw.trim()

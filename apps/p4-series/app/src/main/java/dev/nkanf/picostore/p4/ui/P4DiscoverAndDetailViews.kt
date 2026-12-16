@@ -49,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,7 +92,9 @@ import java.util.Locale
 
 @Composable
 internal fun P4DiscoverView(controller: SpatialStoreController) {
-    val visibleApps = controller.visibleCatalogApps()
+    val visibleApps = remember(controller.catalogApps, controller.priceFilter) {
+        controller.visibleCatalogApps()
+    }
     val gridState = rememberLazyGridState()
     LaunchedEffect(controller.activeRegion, controller.activeDevice, controller.submittedSearch, controller.catalogRevision) {
         gridState.scrollToItem(0)
@@ -256,10 +260,20 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(err, color = P4Palette.StatusError, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Button(onClick = { controller.loadActiveRegionCatalog(forceRefresh = true) }) { Text("重新加载") }
+                    Button(onClick = { controller.retryCatalog() }) { Text("重新加载") }
                 }
             }
             return
+        }
+
+        if (controller.catalogHasMore && !controller.catalogLoading && err == null) {
+            LaunchedEffect(gridState, controller.catalogBatchId, controller.priceFilter) {
+                if (visibleApps.isNotEmpty()) {
+                    snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .first { it >= 0 && it >= visibleApps.size - 7 }
+                }
+                controller.loadMoreCatalog()
+            }
         }
 
         LazyVerticalGrid(
@@ -293,7 +307,7 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                 )
             }
 
-            if (visibleApps.isEmpty() && !controller.catalogLoading) {
+            if (visibleApps.isEmpty() && !controller.catalogLoading && !controller.catalogHasMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
@@ -309,15 +323,13 @@ internal fun P4DiscoverView(controller: SpatialStoreController) {
                 }
             }
 
-            if (controller.catalogHasMore) {
+            if (visibleApps.isNotEmpty() && (controller.catalogLoading || err != null)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                        Button(
-                            onClick = { controller.loadMoreCatalog() },
-                            enabled = !controller.catalogLoading,
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Text(if (controller.catalogLoading) "正在加载更多..." else "加载更多应用")
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        if (err != null) {
+                            Button(onClick = { controller.retryCatalog() }) { Text("重试加载") }
+                        } else {
+                            CircularProgressIndicator()
                         }
                     }
                 }

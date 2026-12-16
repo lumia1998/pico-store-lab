@@ -100,6 +100,7 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("应用更新", color = P4Palette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (controller.backgroundChecking) Text("正在后台补查", color = P4Palette.TextSecondary, fontSize = 12.sp)
             }
             val cacheMb = String.format(Locale.US, "%.1f MB", controller.cacheSizeBytes / (1024.0 * 1024.0))
             OutlinedButton(
@@ -118,16 +119,18 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
             }
             Button(
                 onClick = { controller.scanLocalAndCheckUpdates() },
-                enabled = !controller.checkingUpdates,
+                enabled = !controller.checkingUpdates && !controller.backgroundChecking,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.height(44.dp),
             ) {
-                Text(if (controller.checkingUpdates) "扫描中..." else "扫描更新", maxLines = 1)
+                val progress = controller.updateScanProgress
+                Text(if (progress != null && progress.second > 0) "检测中 ${progress.first}/${progress.second}"
+                    else if (controller.checkingUpdates) "检测中" else "扫描更新", maxLines = 1)
             }
         }
         HorizontalDivider(color = P4Palette.BorderSubtle)
 
-        if (controller.checkingUpdates && !controller.hasScannedUpdates) {
+        if (controller.checkingUpdates && !controller.hasScannedUpdates && controller.availableUpdates.isEmpty()) {
             val progress = controller.updateScanProgress
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
