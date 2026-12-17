@@ -391,6 +391,7 @@ class AppSelfUpdater(
 
     companion object {
         const val DEFAULT_REPO_SLUG = "lumia1998/pico-store-lab"
+        internal const val GITHUB_SIGNER_SHA256 = "573bb41239af657097b18b85f6992808593e42016c850f38c81d7ec60dc524b0"
         const val MANIFEST_PATH = "releases/vr-latest.json"
         private const val USER_AGENT = "PicoStoreVR/0.1.1"
         private val SHA256_REGEX = Regex("^[a-f0-9]{64}$")

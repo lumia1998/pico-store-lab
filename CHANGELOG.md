@@ -1,5 +1,11 @@
 # 更新日志
 
+## [vr-v0.1.14](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.14) - 2026-12-17
+
+- 默认分支 `main` 用于 PICO OS 6，`os5` 分支用于 PICO OS 5。每个分支从根目录构建时只生成一个 Release APK。
+- GitHub 签名版保留客户端自更新。其他签名的版本通过原安装渠道更新，避免因渠道版本码不同收到错误的升级提示。
+- 两款 GitHub 安装包均采用 Release 构建，版本码为 15，可覆盖安装对应机型的 v0.1.13。
+
 ## [vr-v0.1.13](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.13) - 2026-12-17
 
 - 商店和搜索列表接近底部时自动加载下一页，筛选后不足一屏会继续加载，网络失败可原地重试。

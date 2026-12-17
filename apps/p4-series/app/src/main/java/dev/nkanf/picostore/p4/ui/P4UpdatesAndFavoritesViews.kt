@@ -153,8 +153,8 @@ internal fun P4UpdatesView(controller: SpatialStoreController) {
             contentPadding = PaddingValues(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                P4ClientSelfUpdateCard(controller = controller)
+            if (controller.supportsGitHubUpdates) {
+                item { P4ClientSelfUpdateCard(controller = controller) }
             }
 
             item {
