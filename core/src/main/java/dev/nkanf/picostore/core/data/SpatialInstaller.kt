@@ -483,6 +483,14 @@ class SpatialInstaller(
 
     fun canInstallPackages(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    internal val selfSignerDigests: Set<String> by lazy {
+        @Suppress("DEPRECATION")
+        val info = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        }.getOrNull()
+        ApkPackageVerifier.extractSignerDigests(info?.signingInfo)
+    }
+
     fun openInstallPermissionSettings() {
         val intent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -584,28 +592,12 @@ class SpatialInstaller(
         } else {
             emptySet()
         }
-        val selfDigests = if (requireMatchingSelfSignature) {
-            val selfInfo: PackageInfo? = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(
-                        context.packageName,
-                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                }
-            }.getOrNull()
-            ApkPackageVerifier.extractSignerDigests(selfInfo?.signingInfo)
-        } else {
-            emptySet()
-        }
         ApkPackageVerifier.verifyIdentity(
             actualPackageName = archiveInfo?.packageName,
             expectedPackageName = expectedPackageName,
             requireMatchingSelfSignature = requireMatchingSelfSignature,
             apkSignerDigests = apkDigests,
-            selfSignerDigests = selfDigests,
+            selfSignerDigests = if (requireMatchingSelfSignature) selfSignerDigests else emptySet(),
         )
     }
 

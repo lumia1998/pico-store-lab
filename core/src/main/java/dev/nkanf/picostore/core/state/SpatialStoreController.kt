@@ -132,6 +132,8 @@ class SpatialStoreController(
         },
     )
 
+    val supportsGitHubUpdates = installer.selfSignerDigests == setOf(AppSelfUpdater.GITHUB_SIGNER_SHA256)
+
     // Navigation & region/device settings
     var activeDestination by mutableStateOf(NavDestination.DISCOVER)
         private set
@@ -413,7 +415,7 @@ class SpatialStoreController(
     }
 
     fun checkAppSelfUpdate(silent: Boolean = false) {
-        if (selfUpdateChecking) return
+        if (!supportsGitHubUpdates || selfUpdateChecking) return
         selfUpdateChecking = true
         selfUpdateError = null
         val mode = selfUpdateMirrorMode
@@ -464,6 +466,7 @@ class SpatialStoreController(
     }
 
     fun downloadAndInstallSelfUpdate() {
+        if (!supportsGitHubUpdates) return
         val release = selfUpdateResult?.latest
         if (release == null) {
             checkAppSelfUpdate(silent = false)

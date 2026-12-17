@@ -35,8 +35,6 @@ dependencyResolutionManagement {
 rootProject.name = "PicoStoreVR"
 
 include(":core")
-include(":apps:p4-series")
 include(":apps:spatial")
 
-project(":apps:p4-series").projectDir = file("apps/p4-series/app")
 project(":apps:spatial").projectDir = file("apps/spatial/app")

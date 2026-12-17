@@ -139,8 +139,8 @@ fun UpdatesView(controller: SpatialStoreController) {
             contentPadding = PaddingValues(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                ClientSelfUpdateCard(controller = controller)
+            if (controller.supportsGitHubUpdates) {
+                item { ClientSelfUpdateCard(controller = controller) }
             }
 
             item {
