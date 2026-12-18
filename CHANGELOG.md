@@ -1,5 +1,11 @@
 # 更新日志
 
+## [vr-v0.1.15](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.15) - 2026-12-18
+
+- PICO Store Lab 和 PICO Store P4 版统一使用蓝底白色 VR 购物袋图标。
+- 更新了普通启动图标、圆形图标、PICO 空间图层及对应的轮廓数据，修复安装后显示模板图标的问题。
+- 版本码为 16，可覆盖安装同一机型的 GitHub v0.1.14。
+
 ## [vr-v0.1.14](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.14) - 2026-12-17
 
 - 默认分支 `main` 用于 PICO OS 6，`os5` 分支用于 PICO OS 5。每个分支从根目录构建时只生成一个 Release APK。

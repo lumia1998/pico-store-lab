@@ -6,11 +6,13 @@
 
 面向 **PICO VR 头显**的第三方双区 2D 应用商店（基于 [nkanf-dev/pico-store-lab](https://github.com/nkanf-dev/pico-store-lab) 协议扩展），无需转区即可在同一台头显上**同时登录中国区与全球区账号**、一键切换商店、下载安装与检测本地应用更新，并内置**大陆加速客户端自更新**。
 
-## [v0.1.14](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.14) 新增与修复
+## [v0.1.15](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.15) 新增与修复
 
-- 默认分支 `main` 用于 PICO OS 6，`os5` 分支用于 PICO OS 5。每个分支从根目录构建时只生成一个 Release APK。
-- GitHub 签名版保留客户端自更新。其他签名的版本通过原安装渠道更新，避免因渠道版本码不同收到错误的升级提示。
-- 两款 GitHub 安装包均采用 Release 构建，版本码为 15，可覆盖安装对应机型的 v0.1.13。
+<img src="apps/spatial/app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png" alt="蓝底白色 VR 购物袋" width="80" />
+
+- PICO Store Lab 和 PICO Store P4 版统一使用蓝底白色 VR 购物袋图标。
+- 更新了普通启动图标、圆形图标、PICO 空间图层及对应的轮廓数据，修复安装后显示模板图标的问题。
+- 版本码为 16，可覆盖安装同一机型的 GitHub v0.1.14。
 
 详见[更新日志](CHANGELOG.md)。
 
@@ -22,8 +24,8 @@
 
 | 版本 | 适用头显 / 系统 | 界面特点 | 直链下载 |
 | --- | --- | --- | --- |
-| **PSP 版**（[main](https://github.com/lumia1998/pico-store-lab/tree/main)） | PICO Space Pro（PICO OS 6 / Android 15+） | SpatialUI 玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.14.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.14/pico-store-psp-os6-v0.1.14.apk) |
-| **P4 Series 版**（[os5](https://github.com/lumia1998/pico-store-lab/tree/os5)） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | 炭灰横屏，按 OS 6 画幅等比缩放 | [pico-store-p4-series-os5-v0.1.14.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.14/pico-store-p4-series-os5-v0.1.14.apk) |
+| **PSP 版**（[main](https://github.com/lumia1998/pico-store-lab/tree/main)） | PICO Space Pro（PICO OS 6 / Android 15+） | SpatialUI 玻璃面板与悬停高光 | [pico-store-psp-os6-v0.1.15.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.15/pico-store-psp-os6-v0.1.15.apk) |
+| **P4 Series 版**（[os5](https://github.com/lumia1998/pico-store-lab/tree/os5)） | PICO 4 / 4 Pro / 4 Ultra / Neo3（PICO OS 5 / Android 10+） | 炭灰横屏，按 OS 6 画幅等比缩放 | [pico-store-p4-series-os5-v0.1.15.apk](https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.15/pico-store-p4-series-os5-v0.1.15.apk) |
 
 ---
 
@@ -32,9 +34,9 @@
 1. **安装到头显**：在头显文件管理器直接点击 APK 安装，或通过 ADB 安装：
    ```sh
    # PICO Space Pro (PICO OS 6)
-   adb install -r pico-store-psp-os6-v0.1.14.apk
+   adb install -r pico-store-psp-os6-v0.1.15.apk
    # PICO 4 / 4 Pro / 4 Ultra / Neo3 (PICO OS 5)
-   adb install -r pico-store-p4-series-os5-v0.1.14.apk
+   adb install -r pico-store-p4-series-os5-v0.1.15.apk
    ```
 2. **双区同时登录**：打开 **双区账号** 页，分别登录中国区和全球区账号（AndroidKeyStore 独立加密保存，可同时在线）：
    - **全球区**：支持 **官方网页 SSO（推荐）**、**邮箱 + 密码直登** 与 **邮箱验证码（直连遇风控自动切 CF 海外节点）** 三种登录方式，并支持加密保存 `pico.kanglives.top` CF 会话。
