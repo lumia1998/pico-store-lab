@@ -121,7 +121,7 @@ class SpatialStoreController(
                 downloadWorker.execute {
                     if (hasConflict(recent)) {
                         postMain {
-                            if (lastDownloadedForInstall == recent && downloadTask == null) {
+                            if (lastDownloadedForInstall === recent && downloadTask == null) {
                                 pendingConflictInstall = recent.copy(detailMessage = statusMsg)
                                 prefs.edit().putBoolean("conflict", true).apply()
                             }
@@ -1170,8 +1170,18 @@ class SpatialStoreController(
         val data = JSONObject().put("item", pending.itemId).put("pkg", pending.packageName)
             .put("version", pending.versionCode).put("file", pending.apkFile.name)
             .put("name", pending.appName).put("region", pending.region.wireName)
-        check(prefs.edit().putString("install", data.toString()).remove("conflict").commit()) { "无法记录待安装任务" }
+        val conflict = hasConflict(pending)
+        if (id != downloadId) return
+        check(prefs.edit().putString("install", data.toString()).putBoolean("conflict", conflict).commit()) { "无法记录待安装任务" }
         lastDownloadedForInstall = pending
+        if (conflict) {
+            postMain {
+                if (id != downloadId) return@postMain
+                downloadTask = null
+                pendingConflictInstall = pending.copy(waitingUninstallResume = false)
+            }
+            return
+        }
         if (id == downloadId) installer.installApk(pending.apkFile, pending.packageName, expectedVersion = pending.versionCode)
     }
 
@@ -1217,6 +1227,7 @@ class SpatialStoreController(
     }
 
     fun dismissConflictInstallDialog() {
+        if (downloadTask != null) return
         pendingConflictInstall = null
         lastDownloadedForInstall = null
         prefs.edit().remove("install").remove("conflict").apply()
@@ -1224,18 +1235,27 @@ class SpatialStoreController(
 
     fun requestUninstallForConflict() {
         val pending = pendingConflictInstall ?: return
-        if (pending.waitingUninstallResume || downloadTask != null) return
+        if (downloadTask != null) return
+        val checking = if (pending.waitingUninstallResume) pending.copy(waitingUninstallResume = false) else pending
+        pendingConflictInstall = checking
+        downloadTask = DownloadTaskState(pending.appName, pending.packageName, pending.region, "正在校验缓存安装包", cancellable = false)
         downloadWorker.execute {
             val result = runCatching {
+                check(installer.canInstallPackages()) { "请先允许安装未知应用" }
                 installer.verifyCached(pending.apkFile, pending.packageName, pending.versionCode)
+                if (scanner.findInstalled(pending.packageName) == null) return@runCatching false
                 check(installer.confirmedSignerConflict(pending.apkFile, pending.packageName)) { "无法确认签名冲突，请检查已安装版本" }
                 check(prefs.edit().putBoolean("conflict", true).commit()) { "无法保存续装任务" }
+                true
             }
             postMain {
-                if (pendingConflictInstall != pending) return@postMain
-                result.onSuccess {
-                    if (installer.requestUninstall(pending.packageName)) {
-                        pendingConflictInstall = pending.copy(waitingUninstallResume = true)
+                downloadTask = null
+                if (pendingConflictInstall !== checking) return@postMain
+                result.onSuccess { needsUninstall ->
+                    if (!needsUninstall) {
+                        retryPendingConflictInstall()
+                    } else if (installer.requestUninstall(pending.packageName)) {
+                        pendingConflictInstall = checking.copy(waitingUninstallResume = true)
                     } else showBanner("无法打开系统卸载界面", true)
                 }.onFailure { showBanner(it.message ?: "安装包校验失败", true) }
             }
@@ -1251,7 +1271,10 @@ class SpatialStoreController(
             try {
                 check(scanner.findInstalled(pending.packageName) == null) { "旧版仍在本机，已停止续装" }
                 installer.verifyCached(pending.apkFile, pending.packageName, pending.versionCode)
-                postMain { pendingConflictInstall = null }
+                postMain {
+                    pendingConflictInstall = null
+                    downloadTask = downloadTask?.copy(phaseLabel = "请在系统窗口确认安装")
+                }
                 submitInstall(pending, id)
             } catch (error: Exception) {
                 postMain {
@@ -1392,9 +1415,8 @@ class SpatialStoreController(
                 installedByPackage = if (changedPackage == null) snapshot else (before - changedPackage) + snapshot
                 selectedDetail?.let { selectedDetailInstalled = installedByPackage[it.packageName] }
                 publishUpdates()
-                if (waiting != null && pendingConflictInstall == waiting) {
-                    if (removed) retryPendingConflictInstall()
-                    else if (changedPackage == null) pendingConflictInstall = waiting.copy(waitingUninstallResume = false)
+                if (removed && pendingConflictInstall === waiting) {
+                    retryPendingConflictInstall()
                 }
                 val added = snapshot.keys.filter { it !in before && it !in matches }
                 if (checkingUpdates || backgroundChecking) changedDuringScan.addAll(added)

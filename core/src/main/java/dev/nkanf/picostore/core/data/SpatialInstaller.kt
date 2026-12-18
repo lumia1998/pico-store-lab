@@ -554,7 +554,9 @@ class SpatialInstaller(
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val installed = pm.getPackageInfo(pkg, flags)
-        if ((installed.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) return false
+        val app = installed.applicationInfo ?: return false
+        val systemFlags = android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        if (app.flags and systemFlags != 0) return false
         val incoming = pm.getPackageArchiveInfo(apk.path, flags) ?: return false
         if (incoming.packageName != pkg || incoming.longVersionCode < installed.longVersionCode) return false
         fun lineage(info: SigningInfo?): Set<String> {
