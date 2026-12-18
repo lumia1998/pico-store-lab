@@ -1,5 +1,12 @@
 # 更新日志
 
+## [vr-v0.1.16](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.16) - 2026-12-18
+
+- 安装前检查签名。签名兼容时直接请求覆盖安装，确认不兼容时提供「卸载并重装」。
+- 修复系统卸载窗口提前返回时可能中断续装的问题。确认卸载后，商店会用已下载的 APK 唤起系统安装窗口。
+- 卸载会清除该应用的本地数据，请先备份。系统预装应用和商店自身不会触发卸载引导。
+- 两款 GitHub 安装包的版本码均为 17，可覆盖安装对应机型的 v0.1.15。
+
 ## [vr-v0.1.15](https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.15) - 2026-12-18
 
 - PICO Store Lab 和 PICO Store P4 版统一使用蓝底白色 VR 购物袋图标。

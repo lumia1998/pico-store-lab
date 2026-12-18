@@ -1,22 +1,22 @@
 {
-  "tag": "vr-v0.1.15",
-  "versionName": "0.1.15",
-  "versionCode": 16,
-  "publishedAt": "2026-12-18T09:47:08+08:00",
-  "notes": "修复安装后显示默认图标的问题。OS 6 与 OS 5 统一使用蓝底白色 VR 购物袋图标。",
-  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.15",
+  "tag": "vr-v0.1.16",
+  "versionName": "0.1.16",
+  "versionCode": 17,
+  "publishedAt": "2026-12-18T16:50:40+08:00",
+  "notes": "安装前检查签名。发生签名冲突时可选择卸载并重装，卸载会清除应用本地数据。确认卸载后自动使用缓存安装包继续安装。",
+  "releaseUrl": "https://github.com/lumia1998/pico-store-lab/releases/tag/vr-v0.1.16",
   "assets": {
     "psp": {
-      "fileName": "pico-store-psp-os6-v0.1.15.apk",
+      "fileName": "pico-store-psp-os6-v0.1.16.apk",
       "size": 28937576,
-      "sha256": "c16fd09cd7134f88de1f895488401761142e4a5bfc186b9440b15269714d5447",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.15/pico-store-psp-os6-v0.1.15.apk"
+      "sha256": "c51941b3fac46705191e4d551658ce0ab02fddc35e09528bf49d4d670bc4ea49",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.16/pico-store-psp-os6-v0.1.16.apk"
     },
     "p4": {
-      "fileName": "pico-store-p4-series-os5-v0.1.15.apk",
+      "fileName": "pico-store-p4-series-os5-v0.1.16.apk",
       "size": 20778304,
-      "sha256": "e6dc3c21f3821593ad27941abd88aa6abf8b599740ae04765f86e7f7faeb2871",
-      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.15/pico-store-p4-series-os5-v0.1.15.apk"
+      "sha256": "071351f2edc2a0f0fdb2663b2d35e47c74c74ee930f6c29e7c07d0716a9b2bd0",
+      "url": "https://github.com/lumia1998/pico-store-lab/releases/download/vr-v0.1.16/pico-store-p4-series-os5-v0.1.16.apk"
     }
   }
 }
