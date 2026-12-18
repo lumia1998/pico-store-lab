@@ -206,12 +206,12 @@ fun ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialSt
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "本机已安装的「${pending.appName}」来自其他渠道，签名与 PICO 官方商店包不一致，Android 系统禁止直接覆盖更新。",
+                    text = "「${pending.appName}」的已安装版本和下载包签名不同，无法保留数据直接覆盖。",
                     style = PicoTheme.typography.bodyMediumMultiline,
                     color = PicoTheme.colorScheme.labelPrimary,
                 )
                 Text(
-                    text = "卸载会清除应用的本地数据，请先备份。确认卸载后，将继续安装已下载的新版。",
+                    text = "卸载会清除本地数据，请先备份。系统确认卸载后会自动继续安装。要保留数据，请从原渠道更新。",
                     style = PicoTheme.typography.bodySmall,
                     color = PicoTheme.colorScheme.labelSecondary,
                 )
@@ -233,7 +233,7 @@ fun ConflictInstallDialog(pending: PendingConflictInstall, controller: SpatialSt
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { controller.requestUninstallForConflict() },
                 ) {
-                    Text("先卸载旧版（卸载后自动安装新版）")
+                    Text(if (pending.waitingUninstallResume) "重新打开卸载窗口" else "卸载并重装")
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
